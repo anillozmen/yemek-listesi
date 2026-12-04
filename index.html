@@ -48,7 +48,7 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
 <div class="sar">
   <header><div><small>ÖZYEĞİN YURT 7</small><h1>Yemek Listesi</h1></div><button id="menuDug">☰</button></header>
   <div id="menu" class="menu" hidden>
-    <button id="listeYukle">İsim listesini yükle</button>
+    <button id="listeYukle">Listeyi elle yükle</button>
     <button id="ayRapor">Ay sonu Excel</button>
     <button id="yedekAl">Yedek al</button>
     <button id="yedekYukle">Yedekten yükle</button>
@@ -86,7 +86,7 @@ function ogDugmeleri(durum, veri) {
 }
 function cizSonuc() {
   const q = anahtar($("ara").value), el = $("sonuc");
-  if (!liste) { el.innerHTML = `<div class="bilgi">Önce ☰ menüsünden <b>İsim listesini yükle</b>. Listeyi Anıl gönderir.</div>`; return }
+  if (!liste) { el.innerHTML = `<div class="bilgi">İsim listesi yükleniyor… İnternete bir kez bağlan.</div>`; return }
   if (q.length < 2) { el.innerHTML = ""; return }
   const parca = q.split(" ");
   const bul = liste.kisiler.filter(k => { const a = anahtar(k.ad); return parca.every(p => a.includes(p)) }).slice(0, 25);
@@ -206,6 +206,18 @@ $("ayRapor").onclick = () => {
   paylas(`Yemek Listesi ${ay}.csv`, "﻿sep=;\r\n".slice(0, 1) + out.join("\r\n"), "text/csv");
 };
 
+// Liste siteden kendiliğinden gelir (Anıl 2026-12-04: "adam liste yüklemekten anlamaz, biz güncelleyelim").
+// Giriş/çıkışta liste.json yenilenir; uygulama her açılışta ve öne gelince çeker. İnternet yoksa son liste kalır.
+function listeCek() {
+  fetch("liste.json", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !Array.isArray(j.kisiler) || !j.kisiler.length) return;
+    const yeni = { tarih: j.tarih || "", kisiler: j.kisiler.map(k => ({ ad: String(k.ad), ekip: String(k.ekip) })) };
+    if (JSON.stringify(yeni) === JSON.stringify(liste)) return;
+    liste = yeni; Y("yl_liste", liste); listeBilgi(); ciz();
+  }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) listeCek() });
+listeCek();
 ciz();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
 </script>
