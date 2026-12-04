@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Yemek Listesi</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Yemek Listesi">
+<meta name="theme-color" content="#0e4d4a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="ikon.png">
+<!-- İsimli yemek listesi (2026-12-04, Anıl): yemekçi telefondan isim yazar, S/Ö/A işaretler.
+     İsim listesi programdan çıkan dosyayla yüklenir; veri yalnız bu telefonda (localStorage), internet gerekmez.
+     Listede olmayana yemek verilmez; istenirse misafire yazılır. Ay sonu Excel (CSV) paylaşılır. -->
+<style>
+:root{--bg:#f3f7f6;--kart:#fff;--fg:#1c2b2a;--soluk:#6b7c7a;--cizgi:#d5e0dd;--petrol:#0e4d4a;--yesil:#2f9e7a;--acik:#e3f1ec;
+  --kirmizi:#b3261e;--kacik:#fde8e6;--font:'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;color-scheme:light}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:16px;-webkit-text-size-adjust:100%}
+[hidden]{display:none!important}
+.sar{max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top,0px)) 14px 40px;display:flex;flex-direction:column;gap:12px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+header small{display:block;font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--soluk)}
+header h1{margin:2px 0 0;font-size:22px;color:var(--petrol)}
+button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--cizgi);background:var(--kart);color:var(--fg);padding:10px 12px;cursor:pointer}
+.tarih{display:flex;gap:8px;align-items:center}
+.tarih input{flex:1;min-width:0;font:inherit;padding:10px;border:1px solid var(--cizgi);border-radius:10px;background:var(--kart);color:var(--fg)}
+.top{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.top div{background:var(--acik);border-top:3px solid var(--yesil);border-radius:8px;padding:6px 2px;text-align:center}
+.top span{display:block;font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--soluk)}.top b{font-size:22px;color:var(--petrol)}
+#ara{width:100%;font:inherit;font-size:20px;padding:14px;border:2px solid var(--petrol);border-radius:12px;background:var(--kart);color:var(--fg)}
+.liste{display:flex;flex-direction:column;gap:8px}
+.kisi{background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:10px}
+.kisi .ad{flex:1;min-width:0}.kisi .ad b{display:block;font-size:17px}.kisi .ad span{font-size:12px;color:var(--soluk)}
+.og{width:48px;height:48px;padding:0;font-size:18px;border-radius:10px}
+.og.on{background:var(--yesil);border-color:var(--yesil);color:#fff}
+.yok{background:var(--kacik);border:2px solid var(--kirmizi);border-radius:12px;padding:14px;color:var(--kirmizi)}
+.yok b{display:block;font-size:20px;margin-bottom:4px}.yok button{margin-top:10px;width:100%;background:var(--kart)}
+.bilgi{background:var(--kart);border:1px dashed var(--cizgi);border-radius:12px;padding:14px;color:var(--soluk);font-size:14px}
+h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
+.menu{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.etiket{font-size:10px;font-weight:700;background:#f5c542;color:#3a2c00;border-radius:4px;padding:1px 5px;margin-left:4px}
+#bildirim{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--petrol);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;max-width:90%}
+#bildirim.ac{opacity:1}
+</style>
+</head>
+<body>
+<div class="sar">
+  <header><div><small>ÖZYEĞİN YURT 7</small><h1>Yemek Listesi</h1></div><button id="menuDug">☰</button></header>
+  <div id="menu" class="menu" hidden>
+    <button id="listeYukle">İsim listesini yükle</button>
+    <button id="ayRapor">Ay sonu Excel</button>
+    <button id="yedekAl">Yedek al</button>
+    <button id="yedekYukle">Yedekten yükle</button>
+    <div id="listeBilgi" class="bilgi" style="grid-column:1/-1"></div>
+  </div>
+  <input type="file" id="dosya" accept=".json,application/json" hidden>
+  <input type="file" id="yedekDosya" accept=".json,application/json" hidden>
+  <div class="tarih"><button id="geri">‹</button><input type="date" id="tarih"><button id="ileri">›</button></div>
+  <div class="top"><div><span>SABAH</span><b id="tS">0</b></div><div><span>ÖĞLE</span><b id="tO">0</b></div><div><span>AKŞAM</span><b id="tA">0</b></div><div><span>MİSAFİR</span><b id="tM">0</b></div></div>
+  <input id="ara" placeholder="İsim yaz (2-3 harf yeter)" autocomplete="off" autocapitalize="characters">
+  <div id="sonuc" class="liste"></div>
+  <h2 id="bugunBas">BU GÜN YEMEK ALANLAR</h2>
+  <div id="bugun" class="liste"></div>
+</div>
+<div id="bildirim"></div>
+<script>
+"use strict";
+const OG = [["s","S"],["o","Ö"],["a","A"]];
+const L = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } };
+const Y = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+let liste = L("yl_liste") || null;          // {tarih, kisiler:[{ad, ekip}]}
+let kayit = L("yl_kayit") || {};            // {"YYYY-AA-GG": {"AD|EKİP": {s,o,a}}}
+let misafir = L("yl_misafir") || {};        // {"YYYY-AA-GG": [{ad, s,o,a}]}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const bugunIso = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
+// Türkçe harf duyarsız arama: "cetin" ÇETİN'i bulur
+const anahtar = s => String(s).toLocaleUpperCase("tr").replace(/[İI]/g, "I").replace(/Ç/g, "C").replace(/Ğ/g, "G").replace(/Ö/g, "O").replace(/Ş/g, "S").replace(/Ü/g, "U").replace(/\s+/g, " ").trim();
+const anah = k => k.ad + "|" + k.ekip;
+function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
+const gun = () => $("tarih").value;
+
+function ogDugmeleri(durum, veri) {
+  return OG.map(([k, h]) => `<button class="og${durum && durum[k] ? " on" : ""}" data-og="${k}" ${veri}>${h}</button>`).join("");
+}
+function cizSonuc() {
+  const q = anahtar($("ara").value), el = $("sonuc");
+  if (!liste) { el.innerHTML = `<div class="bilgi">Önce ☰ menüsünden <b>İsim listesini yükle</b>. Listeyi Anıl gönderir.</div>`; return }
+  if (q.length < 2) { el.innerHTML = ""; return }
+  const parca = q.split(" ");
+  const bul = liste.kisiler.filter(k => { const a = anahtar(k.ad); return parca.every(p => a.includes(p)) }).slice(0, 25);
+  const g = kayit[gun()] || {};
+  if (!bul.length) {
+    el.innerHTML = `<div class="yok"><b>Listede yok — yemek verme</b>"${esc($("ara").value.trim())}" isim listesinde bulunamadı.
+      <button id="misafirYaz">Misafir olarak yaz: ${esc($("ara").value.trim().toLocaleUpperCase("tr"))}</button></div>`;
+    $("misafirYaz").onclick = () => {
+      const ad = $("ara").value.trim().toLocaleUpperCase("tr");
+      (misafir[gun()] = misafir[gun()] || []).push({ ad, s: 0, o: 0, a: 0 });
+      Y("yl_misafir", misafir); $("ara").value = ""; ciz(); bildir("Misafire yazıldı; öğünü işaretle");
+    };
+    return;
+  }
+  el.innerHTML = bul.map((k, i) => `<div class="kisi"><div class="ad"><b>${esc(k.ad)}</b><span>${esc(k.ekip)}</span></div>${ogDugmeleri(g[anah(k)], `data-i="${liste.kisiler.indexOf(k)}"`)}</div>`).join("");
+}
+function cizBugun() {
+  const g = kayit[gun()] || {}, m = misafir[gun()] || [];
+  const t = { s: 0, o: 0, a: 0 };
+  const sat = [];
+  for (const [key, d] of Object.entries(g)) {
+    if (!(d.s || d.o || d.a)) continue;
+    OG.forEach(([k]) => t[k] += d[k] ? 1 : 0);
+    const [ad, ekip] = key.split("|");
+    sat.push({ ad, ekip, d, html: `<div class="kisi"><div class="ad"><b>${esc(ad)}</b><span>${esc(ekip)}</span></div>${ogDugmeleri(d, `data-k="${esc(key)}"`)}</div>` });
+  }
+  m.forEach((x, i) => {
+    OG.forEach(([k]) => t[k] += x[k] ? 1 : 0);
+    sat.push({ ad: x.ad, ekip: "~", html: `<div class="kisi"><div class="ad"><b>${esc(x.ad)}<span class="etiket">MİSAFİR</span></b><span><a href="#" data-msil="${i}">sil</a></span></div>${ogDugmeleri(x, `data-m="${i}"`)}</div>` });
+  });
+  sat.sort((a, b) => a.ekip.localeCompare(b.ekip, "tr") || a.ad.localeCompare(b.ad, "tr"));
+  $("bugun").innerHTML = sat.map(x => x.html).join("") || `<div class="bilgi">Bu gün için işaretleme yok.</div>`;
+  $("tS").textContent = t.s; $("tO").textContent = t.o; $("tA").textContent = t.a; $("tM").textContent = m.length;
+}
+function ciz() { cizSonuc(); cizBugun(); }
+
+// Öğün düğmesi: işaretle; kaldırmak için onay (yanlışlıkla silinmesin)
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-og]");
+  const ms = e.target.closest("[data-msil]");
+  if (ms) {
+    e.preventDefault(); const i = +ms.dataset.msil, m = misafir[gun()] || [];
+    if (m[i] && confirm(`${m[i].ad} misafir kaydı silinsin mi?`)) { m.splice(i, 1); Y("yl_misafir", misafir); ciz() }
+    return;
+  }
+  if (!b) return;
+  const og = b.dataset.og, ad = OG.find(x => x[0] === og)[1];
+  let d, kaydet;
+  if (b.dataset.m !== undefined) { d = misafir[gun()][+b.dataset.m]; kaydet = () => Y("yl_misafir", misafir) }
+  else {
+    const key = b.dataset.k !== undefined ? b.dataset.k : anah(liste.kisiler[+b.dataset.i]);
+    const g = kayit[gun()] = kayit[gun()] || {};
+    d = g[key] = g[key] || { s: 0, o: 0, a: 0 }; kaydet = () => Y("yl_kayit", kayit);
+  }
+  if (d[og]) { if (!confirm(`${ad} işareti kaldırılsın mı?`)) return; d[og] = 0 }
+  else d[og] = 1;
+  kaydet(); ciz(); bildir(d[og] ? `${ad} işaretlendi` : `${ad} kaldırıldı`);
+});
+
+$("ara").oninput = cizSonuc;
+$("tarih").value = bugunIso();
+$("tarih").onchange = ciz;
+const kaydir = n => { const d = new Date(gun() + "T12:00"); d.setDate(d.getDate() + n); $("tarih").value = d.toISOString().slice(0, 10); ciz() };
+$("geri").onclick = () => kaydir(-1); $("ileri").onclick = () => kaydir(1);
+$("menuDug").onclick = () => { $("menu").hidden = !$("menu").hidden; listeBilgi() };
+function listeBilgi() { $("listeBilgi").innerHTML = liste ? `Yüklü liste: <b>${liste.kisiler.length} kişi</b>, ${esc(liste.tarih || "")} tarihli.` : "İsim listesi yüklenmedi." }
+
+function dosyaOku(inp, f) { inp.value = ""; inp.onchange = () => { const d = inp.files[0]; if (!d) return; d.text().then(t => { try { f(JSON.parse(t)) } catch (e) { alert("Dosya okunamadı: " + e.message) } }) }; inp.click() }
+$("listeYukle").onclick = () => dosyaOku($("dosya"), j => {
+  if (!j || !Array.isArray(j.kisiler) || !j.kisiler.every(k => k && typeof k.ad === "string" && typeof k.ekip === "string")) throw new Error("isim listesi dosyası değil");
+  liste = { tarih: j.tarih || "", kisiler: j.kisiler.map(k => ({ ad: k.ad, ekip: k.ekip })) }; Y("yl_liste", liste); listeBilgi(); ciz();
+  bildir(`${liste.kisiler.length} kişi yüklendi`);
+});
+
+function paylas(ad, metin, tur) {
+  const blob = new Blob([metin], { type: tur }), f = new File([blob], ad, { type: tur });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: ad }).catch(() => {});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$("yedekAl").onclick = () => paylas(`yemek-yedek-${bugunIso()}.json`, JSON.stringify({ yedek: 1, liste, kayit, misafir }), "application/json");
+$("yedekYukle").onclick = () => dosyaOku($("yedekDosya"), j => {
+  if (!j || j.yedek !== 1) throw new Error("yedek dosyası değil");
+  if (!confirm("Telefondaki yemek kayıtları bu yedekle değişsin mi?")) return;
+  liste = j.liste; kayit = j.kayit || {}; misafir = j.misafir || {}; Y("yl_liste", liste); Y("yl_kayit", kayit); Y("yl_misafir", misafir); listeBilgi(); ciz(); bildir("Yedek yüklendi");
+});
+
+// Ay sonu: kişi × gün × S/Ö/A, kişi toplamı, ekip toplamı; Excel (Türkçe, ; ayraçlı CSV) olarak paylaşılır
+$("ayRapor").onclick = () => {
+  const ay = gun().slice(0, 7), [y, m] = ay.split("-").map(Number), n = new Date(y, m, 0).getDate();
+  const gunler = Array.from({ length: n }, (_, i) => `${ay}-${String(i + 1).padStart(2, "0")}`);
+  const sira = new Map((liste ? liste.kisiler : []).map((k, i) => [anah(k), i]));
+  const kisiler = new Map();
+  (liste ? liste.kisiler : []).forEach(k => kisiler.set(anah(k), { ad: k.ad, ekip: k.ekip }));
+  gunler.forEach(g => Object.keys(kayit[g] || {}).forEach(key => { if (!kisiler.has(key)) { const [ad, ekip] = key.split("|"); kisiler.set(key, { ad, ekip }) } }));
+  const h = v => `"${String(v).replace(/"/g, '""')}"`;
+  const bas = ["Ad Soyad", "Ekip", ...gunler.flatMap((g, i) => OG.map(([, x]) => `${i + 1} ${x}`)), "Sabah", "Öğle", "Akşam"];
+  const out = [bas.map(h).join(";")], ekipTop = new Map();
+  const sirali = [...kisiler.entries()].sort((a, b) => (sira.get(a[0]) ?? 1e9) - (sira.get(b[0]) ?? 1e9));
+  for (const [key, k] of sirali) {
+    const t = { s: 0, o: 0, a: 0 }, hucre = [];
+    gunler.forEach(g => { const d = (kayit[g] || {})[key] || {}; OG.forEach(([o]) => { hucre.push(d[o] ? 1 : ""); t[o] += d[o] ? 1 : 0 }) });
+    if (!sira.has(key) && !(t.s + t.o + t.a)) continue;
+    out.push([h(k.ad), h(k.ekip), ...hucre, t.s, t.o, t.a].join(";"));
+    const e = ekipTop.get(k.ekip) || { s: 0, o: 0, a: 0 }; OG.forEach(([o]) => e[o] += t[o]); ekipTop.set(k.ekip, e);
+  }
+  const mt = { s: 0, o: 0, a: 0 };
+  gunler.forEach((g, gi) => (misafir[g] || []).forEach(x => {
+    const hucre = gunler.flatMap((_, j) => OG.map(([o]) => j === gi && x[o] ? 1 : ""));
+    OG.forEach(([o]) => mt[o] += x[o] ? 1 : 0);
+    out.push([h(x.ad), h("MİSAFİR"), ...hucre, x.s ? 1 : 0, x.o ? 1 : 0, x.a ? 1 : 0].join(";"));
+  }));
+  if (mt.s + mt.o + mt.a) ekipTop.set("MİSAFİR", mt);
+  out.push("", [h("EKİP TOPLAMI"), "", ...Array(n * 3).fill(""), h("Sabah"), h("Öğle"), h("Akşam")].join(";"));
+  const gt = { s: 0, o: 0, a: 0 };
+  for (const [e, t] of ekipTop) { out.push([h(e), "", ...Array(n * 3).fill(""), t.s, t.o, t.a].join(";")); OG.forEach(([o]) => gt[o] += t[o]) }
+  out.push([h("GENEL TOPLAM"), "", ...Array(n * 3).fill(""), gt.s, gt.o, gt.a].join(";"));
+  paylas(`Yemek Listesi ${ay}.csv`, "﻿sep=;\r\n".slice(0, 1) + out.join("\r\n"), "text/csv");
+};
+
+ciz();
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
