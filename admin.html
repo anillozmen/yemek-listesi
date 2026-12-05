@@ -165,49 +165,56 @@ function indir(ad, satirlar) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const sira = () => new Map(kisiler.map((k, i) => [k.ad + "|" + k.ekip, i]));
-$("gunExcel").onclick = () => F.fs.getDoc(F.fs.doc(F.db, "yemek", gun())).then(s => {
-  if (!s.exists()) return alert(`${gun()} için bulutta yemek kaydı yok.`);
-  const v = s.data(), is = v.isaret || {}, sr = sira(), ekipTop = new Map(), gt = { s: 0, o: 0, a: 0, x: 0 };
-  const out = [["Ad Soyad", "Ekip", "Sabah", "Öğle", "Akşam", "Sınır aşımı"].map(h).join(";")];
-  Object.entries(is).filter(([, d]) => d.s || d.o || d.a).sort((a, b) => (sr.get(a[0]) ?? 1e9) - (sr.get(b[0]) ?? 1e9) || a[0].localeCompare(b[0], "tr")).forEach(([key, d]) => {
-    const [ad, ekip] = key.split("|"), x = OG.filter(([o]) => d[o] && d.x && d.x[o]);
-    out.push([h(ad), h(ekip), d.s ? 1 : "", d.o ? 1 : "", d.a ? 1 : "", h(x.map(([o]) => OGAD[o]).join(", "))].join(";"));
-    const t = ekipTop.get(ekip) || { s: 0, o: 0, a: 0, x: 0 }; OG.forEach(([o]) => t[o] += d[o] ? 1 : 0); t.x += x.length; ekipTop.set(ekip, t);
+// Puantaj gibi düzen (Anıl 2026-12-05): ekip adı başlık satırı, altında personeller, sonra ekip toplamı;
+// en altta ekip özeti ve genel toplam. Günlük: gün = 1 sütun grubu; aylık: ayın her günü.
+function tablo(gunler, veri, dosya) {
+  const n = gunler.length, sr = sira(), kisi = new Map();
+  gunler.forEach((g, gi) => {
+    Object.entries((veri[g] || {}).isaret || {}).forEach(([key, d]) => {
+      if (!(d.s || d.o || d.a)) return;
+      const [ad, ekip] = key.split("|"), k = kisi.get(key) || { ad, ekip, key, h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
+      OG.forEach(([o], oi) => { if (d[o]) { k.h[gi * 3 + oi] = 1; if (d.x && d.x[o]) k.x[o]++ } }); kisi.set(key, k);
+    });
+    ((veri[g] || {}).misafir || []).forEach((m, mi) => {
+      const k = { ad: m.ad, ekip: "MİSAFİR", key: `~${g}~${mi}`, h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
+      OG.forEach(([o], oi) => { if (m[o]) k.h[gi * 3 + oi] = 1 }); kisi.set(k.key, k);
+    });
   });
-  (v.misafir || []).forEach(m => { out.push([h(m.ad), h("MİSAFİR"), m.s ? 1 : "", m.o ? 1 : "", m.a ? 1 : "", ""].join(";"));
-    const t = ekipTop.get("MİSAFİR") || { s: 0, o: 0, a: 0, x: 0 }; OG.forEach(([o]) => t[o] += m[o] ? 1 : 0); ekipTop.set("MİSAFİR", t) });
-  out.push("", ["EKİP TOPLAMI", "", "Sabah", "Öğle", "Akşam", "Sınır aşımı (kişi-öğün)"].map(h).join(";"));
-  [...ekipTop].sort((a, b) => a[0].localeCompare(b[0], "tr")).forEach(([e, t]) => { out.push([h(e), "", t.s, t.o, t.a, t.x || ""].join(";")); ["s", "o", "a", "x"].forEach(k => gt[k] += t[k]) });
-  out.push([h("GENEL TOPLAM"), "", gt.s, gt.o, gt.a, gt.x || ""].join(";"));
-  indir(`Yemek ${gun()}.csv`, out);
-}).catch(e => alert("Okunamadı: " + e.message));
+  if (!kisi.size) return alert("Bu dönem için bulutta yemek kaydı yok.");
+  const ekipler = new Map();
+  [...kisi.values()].forEach(k => { if (!ekipler.has(k.ekip)) ekipler.set(k.ekip, []); ekipler.get(k.ekip).push(k) });
+  const adlar = [...ekipler.keys()].sort((a, b) => (a === "MİSAFİR") - (b === "MİSAFİR") || a.localeCompare(b, "tr"));
+  const gunBas = n === 1 ? OG.map(([o]) => OGAD[o]) : gunler.flatMap((g, i) => OG.map(([, x]) => `${i + 1} ${x}`));
+  const out = [["Sıra", "Ad Soyad", ...gunBas, ...(n === 1 ? [] : ["Sabah", "Öğle", "Akşam"]), "Aşım Sabah", "Aşım Öğle", "Aşım Akşam"].map(h).join(";")];
+  const top = h3 => OG.map((_, oi) => h3.filter((_, j) => j % 3 === oi).reduce((s, v) => s + v, 0));
+  const ozet = [], gt = { h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
+  const satir = (sira, ad, hh, x, kalin) => {
+    const t = top(hh), hucre = hh.map(v => kalin ? v : (v ? 1 : ""));
+    return [sira, h(ad), ...hucre, ...(n === 1 ? [] : t), x.s || "", x.o || "", x.a || ""].join(";");
+  };
+  adlar.forEach(e => {
+    const ks = ekipler.get(e).sort((a, b) => (sr.get(a.key) ?? 1e9) - (sr.get(b.key) ?? 1e9) || a.ad.localeCompare(b.ad, "tr"));
+    const eh = Array(n * 3).fill(0), ex = { s: 0, o: 0, a: 0 };
+    out.push(["", h(e)].join(";"));
+    ks.forEach((k, i) => { out.push(satir(i + 1, k.ad, k.h, k.x, false)); k.h.forEach((v, j) => eh[j] += v); OG.forEach(([o]) => ex[o] += k.x[o]) });
+    out.push(satir("", `${e} TOPLAM (${ks.length} kişi)`, eh, ex, true), "");
+    eh.forEach((v, j) => gt.h[j] += v); OG.forEach(([o]) => gt.x[o] += ex[o]);
+    ozet.push([e, ks.length, top(eh), ex]);
+  });
+  out.push(["", h("EKİP ÖZETİ"), h("Kişi"), h("Sabah"), h("Öğle"), h("Akşam"), h("Aşım Sabah"), h("Aşım Öğle"), h("Aşım Akşam")].join(";"));
+  ozet.forEach(([e, k, t, x]) => out.push(["", h(e), k, ...t, x.s || "", x.o || "", x.a || ""].join(";")));
+  const gtt = top(gt.h);
+  out.push(["", h("GENEL TOPLAM"), kisi.size, ...gtt, gt.x.s || "", gt.x.o || "", gt.x.a || ""].join(";"));
+  indir(dosya, out);
+}
+$("gunExcel").onclick = () => F.fs.getDoc(F.fs.doc(F.db, "yemek", gun()))
+  .then(s => tablo([gun()], s.exists() ? { [gun()]: s.data() } : {}, `Yemek ${gun()}.csv`)).catch(e => alert("Okunamadı: " + e.message));
 $("ayExcel").onclick = () => {
   const ay = gun().slice(0, 7), [y, m] = ay.split("-").map(Number), n = new Date(y, m, 0).getDate();
   const gunler = Array.from({ length: n }, (_, i) => `${ay}-${String(i + 1).padStart(2, "0")}`), fs = F.fs;
-  fs.getDocs(fs.query(fs.collection(F.db, "yemek"), fs.where(fs.documentId(), ">=", gunler[0]), fs.where(fs.documentId(), "<=", gunler[n - 1]))).then(q => {
-    const veri = {}; q.forEach(d => veri[d.id] = d.data());
-    if (!Object.keys(veri).length) return alert(`${ay} için bulutta yemek kaydı yok.`);
-    const kisi = new Map(), sr = sira();
-    gunler.forEach(g => Object.entries((veri[g] || {}).isaret || {}).forEach(([key, d]) => { if ((d.s || d.o || d.a) && !kisi.has(key)) kisi.set(key, key.split("|")) }));
-    const bas = ["Ad Soyad", "Ekip", ...gunler.flatMap((g, i) => OG.map(([, x]) => `${i + 1} ${x}`)), "Sabah", "Öğle", "Akşam", "Aşım Sabah", "Aşım Öğle", "Aşım Akşam"];
-    const out = [bas.map(h).join(";")], ekipTop = new Map(), bos = Array(n * 3).fill("");
-    [...kisi].sort((a, b) => (sr.get(a[0]) ?? 1e9) - (sr.get(b[0]) ?? 1e9) || a[0].localeCompare(b[0], "tr")).forEach(([key, [ad, ekip]]) => {
-      const t = { s: 0, o: 0, a: 0 }, x = { s: 0, o: 0, a: 0 }, hucre = [];
-      gunler.forEach(g => { const d = ((veri[g] || {}).isaret || {})[key] || {}; OG.forEach(([o]) => { hucre.push(d[o] ? 1 : ""); t[o] += d[o] ? 1 : 0; x[o] += d[o] && d.x && d.x[o] ? 1 : 0 }) });
-      out.push([h(ad), h(ekip), ...hucre, t.s, t.o, t.a, x.s || "", x.o || "", x.a || ""].join(";"));
-      const e = ekipTop.get(ekip) || { s: 0, o: 0, a: 0, xs: 0, xo: 0, xa: 0 }; OG.forEach(([o]) => { e[o] += t[o]; e["x" + o] += x[o] }); ekipTop.set(ekip, e);
-    });
-    gunler.forEach((g, gi) => ((veri[g] || {}).misafir || []).forEach(mz => {
-      const hucre = gunler.flatMap((_, j) => OG.map(([o]) => j === gi && mz[o] ? 1 : ""));
-      out.push([h(mz.ad), h("MİSAFİR"), ...hucre, mz.s ? 1 : 0, mz.o ? 1 : 0, mz.a ? 1 : 0, "", "", ""].join(";"));
-      const e = ekipTop.get("MİSAFİR") || { s: 0, o: 0, a: 0, xs: 0, xo: 0, xa: 0 }; OG.forEach(([o]) => e[o] += mz[o] ? 1 : 0); ekipTop.set("MİSAFİR", e);
-    }));
-    out.push("", [h("EKİP TOPLAMI"), "", ...bos, h("Sabah"), h("Öğle"), h("Akşam"), h("Aşım Sabah"), h("Aşım Öğle"), h("Aşım Akşam")].join(";"));
-    const gt = { s: 0, o: 0, a: 0, xs: 0, xo: 0, xa: 0 };
-    [...ekipTop].sort((a, b) => a[0].localeCompare(b[0], "tr")).forEach(([e, t]) => { out.push([h(e), "", ...bos, t.s, t.o, t.a, t.xs || "", t.xo || "", t.xa || ""].join(";")); Object.keys(gt).forEach(k => gt[k] += t[k]) });
-    out.push([h("GENEL TOPLAM"), "", ...bos, gt.s, gt.o, gt.a, gt.xs || "", gt.xo || "", gt.xa || ""].join(";"));
-    indir(`Yemek Listesi ${ay}.csv`, out);
-  }).catch(e => alert("Okunamadı: " + e.message));
+  fs.getDocs(fs.query(fs.collection(F.db, "yemek"), fs.where(fs.documentId(), ">=", gunler[0]), fs.where(fs.documentId(), "<=", gunler[n - 1])))
+    .then(q => { const veri = {}; q.forEach(d => veri[d.id] = d.data()); tablo(gunler, veri, `Yemek Listesi ${ay}.csv`) })
+    .catch(e => alert("Okunamadı: " + e.message));
 };
 </script>
 </body>
