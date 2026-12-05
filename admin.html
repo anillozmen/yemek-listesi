@@ -165,46 +165,111 @@ function indir(ad, satirlar) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const sira = () => new Map(kisiler.map((k, i) => [k.ad + "|" + k.ekip, i]));
-// Puantaj gibi düzen (Anıl 2026-12-05): ekip adı başlık satırı, altında personeller, sonra ekip toplamı;
-// en altta ekip özeti ve genel toplam. Günlük: gün = 1 sütun grubu; aylık: ayın her günü.
+// Puantaj Excel'i gibi biçimli .xlsx (Anıl 2026-12-05: "bizim puantaj gibi görünsün"). Renkler puantaj
+// programının excel_uret'iyle aynı: turuncu başlık, yeşil ekip bandı, turkuaz Sıra/Ad, sarı gün ve toplam,
+// ince kenarlık; sınır aşımı hücresi kırmızı. Yemek = "X". ExcelJS CDN'den; gelmezse ; ayraçlı CSV iner.
+const AYLAR = ["OCAK", "ŞUBAT", "MART", "NİSAN", "MAYIS", "HAZİRAN", "TEMMUZ", "AĞUSTOS", "EYLÜL", "EKİM", "KASIM", "ARALIK"];
+const GUN_AD = ["PZ", "PT", "SL", "ÇR", "PR", "CM", "CMR"];   // Date.getDay() sırası
+let exceljs = null;
+const excelAc = () => exceljs || (exceljs = new Promise((ok, red) => { const s = document.createElement("script");
+  s.src = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"; s.onload = () => ok(window.ExcelJS); s.onerror = () => { exceljs = null; red(new Error("ExcelJS yüklenemedi")) };
+  document.head.appendChild(s) }));
 function tablo(gunler, veri, dosya) {
   const n = gunler.length, sr = sira(), kisi = new Map();
   gunler.forEach((g, gi) => {
     Object.entries((veri[g] || {}).isaret || {}).forEach(([key, d]) => {
       if (!(d.s || d.o || d.a)) return;
-      const [ad, ekip] = key.split("|"), k = kisi.get(key) || { ad, ekip, key, h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
-      OG.forEach(([o], oi) => { if (d[o]) { k.h[gi * 3 + oi] = 1; if (d.x && d.x[o]) k.x[o]++ } }); kisi.set(key, k);
+      const [ad, ekip] = key.split("|"), k = kisi.get(key) || { ad, ekip, key, h: Array(n * 3).fill(0), x: Array(n * 3).fill(0) };
+      OG.forEach(([o], oi) => { if (d[o]) { k.h[gi * 3 + oi] = 1; if (d.x && d.x[o]) k.x[gi * 3 + oi] = 1 } }); kisi.set(key, k);
     });
     ((veri[g] || {}).misafir || []).forEach((m, mi) => {
-      const k = { ad: m.ad, ekip: "MİSAFİR", key: `~${g}~${mi}`, h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
+      const k = { ad: m.ad, ekip: "MİSAFİR", key: `~${g}~${mi}`, h: Array(n * 3).fill(0), x: Array(n * 3).fill(0) };
       OG.forEach(([o], oi) => { if (m[o]) k.h[gi * 3 + oi] = 1 }); kisi.set(k.key, k);
     });
   });
   if (!kisi.size) return alert("Bu dönem için bulutta yemek kaydı yok.");
-  const ekipler = new Map();
-  [...kisi.values()].forEach(k => { if (!ekipler.has(k.ekip)) ekipler.set(k.ekip, []); ekipler.get(k.ekip).push(k) });
-  const adlar = [...ekipler.keys()].sort((a, b) => (a === "MİSAFİR") - (b === "MİSAFİR") || a.localeCompare(b, "tr"));
+  const gruplar = new Map();
+  [...kisi.values()].forEach(k => { if (!gruplar.has(k.ekip)) gruplar.set(k.ekip, []); gruplar.get(k.ekip).push(k) });
+  const adlar = [...gruplar.keys()].sort((a, b) => (a === "MİSAFİR") - (b === "MİSAFİR") || a.localeCompare(b, "tr"));
+  adlar.forEach(e => gruplar.get(e).sort((a, b) => (sr.get(a.key) ?? 1e9) - (sr.get(b.key) ?? 1e9) || a.ad.localeCompare(b.ad, "tr")));
+  const top3 = arr => OG.map((_, oi) => arr.filter((_, j) => j % 3 === oi).reduce((s, v) => s + v, 0));
+  const [y, m] = gunler[0].split("-").map(Number);
+  const baslik = n === 1 ? `${+gunler[0].slice(8)} ${AYLAR[m - 1]} ${y}` : `${AYLAR[m - 1]} ${y}`;
+  excelAc().then(EJ => xlsxYaz(EJ, { gunler, n, gruplar, adlar, top3, baslik }, dosya.replace(/\.csv$/, ".xlsx")))
+    .catch(() => csvYaz({ gunler, n, gruplar, adlar, top3 }, dosya));
+}
+function xlsxYaz(EJ, { gunler, n, gruplar, adlar, top3, baslik }, dosya) {
+  const wb = new EJ.Workbook(), ws = wb.addWorksheet("YEMEK", { pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .3, right: .3, top: .4, bottom: .4, header: .2, footer: .2 } } });
+  const dolgu = c => ({ type: "pattern", pattern: "solid", fgColor: { argb: c } });
+  const TURUNCU = dolgu("FFFBE5D6"), YESIL = dolgu("FFE2EFDA"), TURKUAZ = dolgu("FF00FFFF"), SARI = dolgu("FFFFFF00"), KIRMIZI = dolgu("FFFF0000"), GRI = dolgu("FFF2F2F2");
+  const ince = { style: "thin" }, kenar = { top: ince, left: ince, bottom: ince, right: ince };
+  const gk = 3, tk = gk + n * 3, son = tk + 5;               // gün sütunları gk.., toplamlar tk..tk+2, aşım tk+3..tk+5
+  const C = (r, c) => ws.getCell(r, c), L = c => ws.getColumn(c).letter;
+  const yaz = (r, c, v, o = {}) => { const h = C(r, c); h.value = v; h.border = kenar; h.alignment = { horizontal: o.sol ? "left" : "center", vertical: "middle", wrapText: !!o.sar };
+    if (o.dolgu) h.fill = o.dolgu; if (o.kalin || o.boy) h.font = { bold: !!o.kalin, size: o.boy || 11 }; return h };
+  ws.mergeCells(1, 2, 1, son); yaz(1, 2, `${baslik}  YEMEK LİSTESİ`, { dolgu: TURUNCU, kalin: 1, boy: 18 }); yaz(1, 1, "", {});
+  for (let c = 2; c <= son; c++) { C(1, c).fill = TURUNCU; C(1, c).border = kenar } ws.getRow(1).height = 24;
+  let r = 3; const ozet = [];
+  adlar.forEach(e => {
+    const ks = gruplar.get(e);
+    // yeşil band: ekip adı + gün adları (her gün 3 sütun)
+    ws.mergeCells(r, 1, r, 2); yaz(r, 1, `${e}  YEMEK  -  ${baslik}`, { dolgu: YESIL, kalin: 1, sol: 1 }); C(r, 2).fill = YESIL; C(r, 2).border = kenar;
+    gunler.forEach((g, i) => { const c = gk + i * 3; ws.mergeCells(r, c, r, c + 2); yaz(r, c, n === 1 ? GUN_AD[new Date(g + "T12:00").getDay()] : `${+g.slice(8)} ${GUN_AD[new Date(g + "T12:00").getDay()]}`, { dolgu: YESIL, kalin: 1 }) });
+    ws.mergeCells(r, tk, r, tk + 2); yaz(r, tk, "TOPLAM", { dolgu: YESIL, kalin: 1 }); ws.mergeCells(r, tk + 3, r, son); yaz(r, tk + 3, "SINIR AŞIMI", { dolgu: YESIL, kalin: 1 });
+    r++;
+    yaz(r, 1, "Sıra", { dolgu: TURKUAZ, kalin: 1 }); yaz(r, 2, "Ad Soyad", { dolgu: TURKUAZ, kalin: 1, sol: 1 });
+    for (let i = 0; i < n * 3; i++) yaz(r, gk + i, OG[i % 3][1], { dolgu: SARI, kalin: 1 });
+    ["Sabah", "Öğle", "Akşam", "Sabah", "Öğle", "Akşam"].forEach((v, i) => yaz(r, tk + i, v, { dolgu: SARI, kalin: 1 }));
+    r++; const ilk = r;
+    const eh = Array(n * 3).fill(0), ex = Array(n * 3).fill(0);
+    ks.forEach((k, i) => {
+      yaz(r, 1, i + 1); yaz(r, 2, k.ad, { sol: 1 });
+      k.h.forEach((v, j) => { const h = yaz(r, gk + j, v ? "X" : ""); if (k.x[j]) h.fill = KIRMIZI; eh[j] += v; ex[j] += k.x[j] });
+      const t = top3(k.h), tx = top3(k.x);
+      OG.forEach((_, oi) => {
+        const parca = Array.from({ length: n }, (_, d) => `--(${L(gk + d * 3 + oi)}${r}="X")`);   // S/Ö/A sütunları karışık: tek tek say
+        yaz(r, tk + oi, { formula: parca.join("+"), result: t[oi] }, { dolgu: SARI });
+        yaz(r, tk + 3 + oi, tx[oi] || "", { dolgu: tx[oi] ? KIRMIZI : SARI });
+      });
+      r++;
+    });
+    // ekip toplam satırı
+    ws.mergeCells(r, 1, r, 2); yaz(r, 1, `${e} TOPLAM (${ks.length} kişi)`, { dolgu: SARI, kalin: 1, sol: 1 }); C(r, 2).border = kenar;
+    for (let j = 0; j < n * 3; j++) yaz(r, gk + j, { formula: `COUNTIF(${L(gk + j)}${ilk}:${L(gk + j)}${r - 1},"X")`, result: eh[j] }, { dolgu: SARI, kalin: 1 });
+    const et = top3(eh), etx = top3(ex);
+    OG.forEach((_, oi) => { yaz(r, tk + oi, { formula: `SUM(${L(tk + oi)}${ilk}:${L(tk + oi)}${r - 1})`, result: et[oi] }, { dolgu: SARI, kalin: 1 });
+      yaz(r, tk + 3 + oi, etx[oi] || "", { dolgu: etx[oi] ? KIRMIZI : SARI, kalin: 1 }) });
+    ozet.push([e, ks.length, et, etx]);
+    r += 2;
+  });
+  // ekip özeti
+  const ob = (c, v, o) => yaz(r, c, v, o);
+  ws.mergeCells(r, 1, r, 2); ob(1, "EKİP ÖZETİ", { dolgu: TURUNCU, kalin: 1, sol: 1 }); C(r, 2).border = kenar;
+  ["Kişi", "Sabah", "Öğle", "Akşam", "Aşım S", "Aşım Ö", "Aşım A"].forEach((v, i) => { ws.mergeCells(r, gk + i * 3, r, gk + i * 3 + 2); ob(gk + i * 3, v, { dolgu: TURUNCU, kalin: 1 }) });
+  r++;
+  const gt = [0, 0, 0, 0, 0, 0, 0];
+  ozet.forEach(([e, k, t, tx], i) => { ws.mergeCells(r, 1, r, 2); ob(1, e, { sol: 1, dolgu: i % 2 ? GRI : undefined }); C(r, 2).border = kenar;
+    [k, ...t, ...tx].forEach((v, j) => { ws.mergeCells(r, gk + j * 3, r, gk + j * 3 + 2); ob(gk + j * 3, j >= 4 ? (v || "") : v, { dolgu: j >= 4 && v ? KIRMIZI : (i % 2 ? GRI : undefined) }); gt[j] += v }); r++ });
+  ws.mergeCells(r, 1, r, 2); ob(1, "GENEL TOPLAM", { dolgu: SARI, kalin: 1, sol: 1 }); C(r, 2).border = kenar;
+  gt.forEach((v, j) => { ws.mergeCells(r, gk + j * 3, r, gk + j * 3 + 2); ob(gk + j * 3, j >= 4 ? (v || "") : v, { dolgu: SARI, kalin: 1 }) });
+  ws.getColumn(1).width = 6; ws.getColumn(2).width = 34;
+  for (let c = gk; c < tk; c++) ws.getColumn(c).width = n === 1 ? 9 : 3.2;
+  for (let c = tk; c <= son; c++) ws.getColumn(c).width = 8;
+  ws.views = [{ state: "frozen", xSplit: 2, ySplit: 1 }];
+  wb.calcProperties = { fullCalcOnLoad: true };
+  wb.xlsx.writeBuffer().then(buf => indirBlob(dosya, new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })));
+}
+function indirBlob(ad, blob) {
+  const f = new File([blob], ad, { type: blob.type });
+  if (navigator.canShare && /Android|iPhone/i.test(navigator.userAgent) && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: ad }).catch(() => {});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function csvYaz({ gunler, n, gruplar, adlar, top3 }, dosya) {   // ExcelJS gelmezse yedek
   const gunBas = n === 1 ? OG.map(([o]) => OGAD[o]) : gunler.flatMap((g, i) => OG.map(([, x]) => `${i + 1} ${x}`));
   const out = [["Sıra", "Ad Soyad", ...gunBas, ...(n === 1 ? [] : ["Sabah", "Öğle", "Akşam"]), "Aşım Sabah", "Aşım Öğle", "Aşım Akşam"].map(h).join(";")];
-  const top = h3 => OG.map((_, oi) => h3.filter((_, j) => j % 3 === oi).reduce((s, v) => s + v, 0));
-  const ozet = [], gt = { h: Array(n * 3).fill(0), x: { s: 0, o: 0, a: 0 } };
-  const satir = (sira, ad, hh, x, kalin) => {
-    const t = top(hh), hucre = hh.map(v => kalin ? v : (v ? 1 : ""));
-    return [sira, h(ad), ...hucre, ...(n === 1 ? [] : t), x.s || "", x.o || "", x.a || ""].join(";");
-  };
-  adlar.forEach(e => {
-    const ks = ekipler.get(e).sort((a, b) => (sr.get(a.key) ?? 1e9) - (sr.get(b.key) ?? 1e9) || a.ad.localeCompare(b.ad, "tr"));
-    const eh = Array(n * 3).fill(0), ex = { s: 0, o: 0, a: 0 };
-    out.push(["", h(e)].join(";"));
-    ks.forEach((k, i) => { out.push(satir(i + 1, k.ad, k.h, k.x, false)); k.h.forEach((v, j) => eh[j] += v); OG.forEach(([o]) => ex[o] += k.x[o]) });
-    out.push(satir("", `${e} TOPLAM (${ks.length} kişi)`, eh, ex, true), "");
-    eh.forEach((v, j) => gt.h[j] += v); OG.forEach(([o]) => gt.x[o] += ex[o]);
-    ozet.push([e, ks.length, top(eh), ex]);
-  });
-  out.push(["", h("EKİP ÖZETİ"), h("Kişi"), h("Sabah"), h("Öğle"), h("Akşam"), h("Aşım Sabah"), h("Aşım Öğle"), h("Aşım Akşam")].join(";"));
-  ozet.forEach(([e, k, t, x]) => out.push(["", h(e), k, ...t, x.s || "", x.o || "", x.a || ""].join(";")));
-  const gtt = top(gt.h);
-  out.push(["", h("GENEL TOPLAM"), kisi.size, ...gtt, gt.x.s || "", gt.x.o || "", gt.x.a || ""].join(";"));
+  adlar.forEach(e => { const ks = gruplar.get(e), eh = Array(n * 3).fill(0); out.push(["", h(e)].join(";"));
+    ks.forEach((k, i) => { const tx = top3(k.x); out.push([i + 1, h(k.ad), ...k.h.map(v => v ? 1 : ""), ...(n === 1 ? [] : top3(k.h)), ...tx.map(v => v || "")].join(";")); k.h.forEach((v, j) => eh[j] += v) });
+    out.push(["", h(`${e} TOPLAM (${ks.length} kişi)`), ...eh, ...(n === 1 ? [] : top3(eh))].join(";"), "") });
   indir(dosya, out);
 }
 $("gunExcel").onclick = () => F.fs.getDoc(F.fs.doc(F.db, "yemek", gun()))
