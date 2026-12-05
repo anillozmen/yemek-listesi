@@ -50,17 +50,26 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
 #kapaliBas b{display:block;font-size:15px;margin-bottom:2px}
 #sinirBas{background:var(--acik);border:2px solid var(--petrol);border-radius:12px;padding:10px 12px;color:var(--petrol);font-size:14px}
 #sinirBas b{display:block;font-size:15px;margin-bottom:2px}#sinirBas .dold{color:var(--kirmizi);font-weight:700}
+.og.on.asim{background:var(--kirmizi);border-color:var(--kirmizi)}
+#bulut{font-size:12px;font-weight:700;color:var(--soluk)}#bulut.ok{color:var(--yesil)}#bulut.hata{color:var(--kirmizi)}
+.giris{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:12px}
+.giris input{font:inherit;padding:10px;border:1px solid var(--cizgi);border-radius:10px}
 </style>
 </head>
 <body>
 <div class="sar">
-  <header><div><small>ÖZYEĞİN YURT 7</small><h1>Yemek Listesi</h1></div><button id="menuDug">☰</button></header>
+  <header><div><small>ÖZYEĞİN YURT 7 · <span id="bulut">bulut yok</span></small><h1>Yemek Listesi</h1></div><button id="menuDug">☰</button></header>
   <div id="menu" class="menu" hidden>
     <button id="listeYukle">Listeyi elle yükle</button>
     <button id="ayRapor">Ay sonu Excel</button>
     <button id="yedekAl">Yedek al</button>
     <button id="yedekYukle">Yedekten yükle</button>
     <div id="listeBilgi" class="bilgi" style="grid-column:1/-1"></div>
+    <form id="bulutGiris" class="giris" hidden><b>Bulut girişi (kayıtlar merkeze gitsin)</b>
+      <input id="bEposta" type="email" placeholder="E-posta" autocomplete="username" required>
+      <input id="bSifre" type="password" placeholder="Şifre" autocomplete="current-password" required>
+      <button>Giriş yap</button></form>
+    <div id="bulutBilgi" class="bilgi" style="grid-column:1/-1" hidden></div>
   </div>
   <input type="file" id="dosya" accept=".json,application/json" hidden>
   <input type="file" id="yedekDosya" accept=".json,application/json" hidden>
@@ -102,25 +111,29 @@ const OGAD = { s: "Sabah", o: "Öğle", a: "Akşam" };
 const ogYazi = d => { const l = OG.filter(([k]) => d && d[k]); return l.length === 3 ? "Tüm gün" : l.map(([k]) => OGAD[k]).join(", ") };
 const kapYazi = key => ogYazi(Object.fromEntries(kapListe(key).map(([k]) => [k, 1])));
 // Kişi sınırı (2026-12-05, Anıl): admin o gün ekip + öğün için en çok kaç kişi yiyeceğini yazar.
-// Sayım bu telefondaki işaretlerden; sınır dolunca listede olsa da yeni kişi işaretlenemez.
+// Sayım bu telefondaki işaretlerden. Sınır dolunca uyarı çıkar; yemekçi onaylarsa işaretlenir ve
+// "sınır aşımı" (d.x[og]) olarak kırmızı görünür (Anıl 2026-12-05: kimler sınırı aşmış görülsün).
 const sinirOf = (ekip, og) => { const v = (((kapali[gun()] || {}).sinir || {})[ekip] || {})[og]; return Number.isInteger(v) ? v : null };
 const sayi = (ekip, og) => Object.entries(kayit[gun()] || {}).filter(([key, d]) => ekipOf(key) === ekip && d[og]).length;
 const doldu = (key, og) => { const l = sinirOf(ekipOf(key), og); return l !== null && sayi(ekipOf(key), og) >= l };
 function ogDugmeleri(durum, veri, key) {
   return OG.map(([k, h]) => { const on = durum && durum[k], kp = key && !on && (kapOg(key, k) || doldu(key, k));
-    return `<button class="og${on ? " on" : ""}${kp ? " kap" : ""}" data-og="${k}" ${veri}>${h}</button>` }).join("");
+    const as = on && durum.x && durum.x[k];
+    return `<button class="og${on ? " on" : ""}${as ? " asim" : ""}${kp ? " kap" : ""}" data-og="${k}" ${veri}>${h}</button>` }).join("");
 }
 function kisiKart(ad, ekip, durum, veri, ek = "") {
   const key = ad + "|" + ekip, kp = kapListe(key).length;
   const dl = OG.filter(([k]) => !(durum && durum[k]) && !kapOg(key, k) && doldu(key, k));
-  return `<div class="kisi${kp || dl.length ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(key)}</span>` : ""}${dl.length ? `<span class="uyar">SINIR DOLDU: ${dl.map(([k]) => `${OGAD[k]} ${sayi(ekip, k)}/${sinirOf(ekip, k)}`).join(", ")}</span>` : ""}</div>${ogDugmeleri(durum, veri, key)}</div>`;
+  const as = OG.filter(([k]) => durum && durum[k] && durum.x && durum.x[k]);
+  return `<div class="kisi${kp || dl.length || as.length ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(key)}</span>` : ""}${dl.length ? `<span class="uyar">SINIR DOLDU: ${dl.map(([k]) => `${OGAD[k]} ${sayi(ekip, k)}/${sinirOf(ekip, k)}`).join(", ")}</span>` : ""}${as.length ? `<span class="uyar">SINIR AŞIMI: ${as.map(([k]) => OGAD[k]).join(", ")}</span>` : ""}</div>${ogDugmeleri(durum, veri, key)}</div>`;
 }
 function cizKapali() {
   const g = kapali[gun()] || {}, acik = m => Object.keys(m || {}).filter(x => OG.some(([k]) => m[x][k])).sort((a, b) => a.localeCompare(b, "tr"));
   const e = acik(g.ekipler), k = acik(g.kisiler), sn = Object.keys(g.sinir || {}).sort((a, b) => a.localeCompare(b, "tr"));
   $("sinirBas").hidden = !sn.length;
   $("sinirBas").innerHTML = `<b>KİŞİ SINIRLARI</b>` + sn.map(x => `${esc(x)}: ` + OG.filter(([o]) => sinirOf(x, o) !== null).map(([o, h]) => { const n = sayi(x, o), l = sinirOf(x, o);
-    return `<span class="${n >= l ? "dold" : ""}">${h} ${n}/${l}</span>` }).join(" · ")).join("<br>");
+    const as = Object.entries(kayit[gun()] || {}).filter(([kk, d]) => ekipOf(kk) === x && d[o] && d.x && d.x[o]).length;
+    return `<span class="${n >= l ? "dold" : ""}">${h} ${n}/${l}${as ? ` (${as} aşım)` : ""}</span>` }).join(" · ")).join("<br>");
   $("kapaliBas").hidden = !(e.length || k.length);
   $("kapaliBas").innerHTML = (e.length ? `<b>YEMEK KAPALI EKİPLER</b>` + e.map(x => `${esc(x)}: ${ogYazi(g.ekipler[x])}`).join("<br>") : "")
     + (k.length ? `<b${e.length ? ' style="margin-top:8px"' : ""}>YEMEK KAPALI KİŞİLER</b>` + k.map(x => { const [ad, ek] = x.split("|"); return `${esc(ad)} (${esc(ek)}): ${ogYazi(g.kisiler[x])}` }).join("<br>") : "");
@@ -138,7 +151,7 @@ function cizSonuc() {
     $("misafirYaz").onclick = () => {
       const ad = $("ara").value.trim().toLocaleUpperCase("tr");
       (misafir[gun()] = misafir[gun()] || []).push({ ad, s: 0, o: 0, a: 0 });
-      Y("yl_misafir", misafir); $("ara").value = ""; ciz(); bildir("Misafire yazıldı; öğünü işaretle");
+      Y("yl_misafir", misafir); bekle(gun()); $("ara").value = ""; ciz(); bildir("Misafire yazıldı; öğünü işaretle");
     };
     return;
   }
@@ -187,7 +200,7 @@ document.addEventListener("click", e => {
   const ms = e.target.closest("[data-msil]");
   if (ms) {
     e.preventDefault(); const i = +ms.dataset.msil, m = misafir[gun()] || [];
-    if (m[i] && confirm(`${m[i].ad} misafir kaydı silinsin mi?`)) { m.splice(i, 1); Y("yl_misafir", misafir); ciz() }
+    if (m[i] && confirm(`${m[i].ad} misafir kaydı silinsin mi?`)) { m.splice(i, 1); Y("yl_misafir", misafir); bekle(gun()); ciz() }
     return;
   }
   if (!b) return;
@@ -200,15 +213,17 @@ document.addEventListener("click", e => {
     if (kapOg(key, og) && !(g0 && g0[og])) { alert(`YEMEK VERME
 
 ${ek && ek[og] ? ekipOf(key) + " ekibine" : key.split("|")[0] + " kişisine"} bu gün ${OGAD[og]} kapalı.`); return }
-    if (doldu(key, og) && !(g0 && g0[og])) { const e = ekipOf(key); alert(`YEMEK VERME
-
-${e} ekibinin ${OGAD[og]} sınırı doldu (${sayi(e, og)}/${sinirOf(e, og)}).`); return }
+    let asim = false;
+    if (doldu(key, og) && !(g0 && g0[og])) { const e = ekipOf(key);
+      if (!confirm(`SINIR DOLDU — YEMEK VERME\n\n${e} ekibinin ${OGAD[og]} sınırı doldu (${sayi(e, og)}/${sinirOf(e, og)}).\n\nYine de yemek verdiysen Tamam'a bas: kişi "sınır aşımı" olarak kırmızı işaretlenir.`)) return;
+      asim = true }
     const g = kayit[gun()] = kayit[gun()] || {};
     d = g[key] = g[key] || { s: 0, o: 0, a: 0 }; kaydet = () => Y("yl_kayit", kayit);
+    if (asim) d.x = { ...(d.x || {}), [og]: 1 };
   }
-  if (d[og]) { if (!confirm(`${ad} işareti kaldırılsın mı?`)) return; d[og] = 0 }
+  if (d[og]) { if (!confirm(`${ad} işareti kaldırılsın mı?`)) return; d[og] = 0; if (d.x) { delete d.x[og]; if (!Object.keys(d.x).length) delete d.x } }
   else d[og] = 1;
-  kaydet(); ciz(); bildir(d[og] ? `${ad} işaretlendi` : `${ad} kaldırıldı`);
+  kaydet(); bekle(gun()); ciz(); bildir(d[og] ? `${ad} işaretlendi` : `${ad} kaldırıldı`);
 });
 
 $("ara").oninput = cizSonuc;
@@ -216,7 +231,7 @@ $("tarih").value = bugunIso();
 $("tarih").onchange = ciz;
 const kaydir = n => { const d = new Date(gun() + "T12:00"); d.setDate(d.getDate() + n); $("tarih").value = d.toISOString().slice(0, 10); ciz() };
 $("geri").onclick = () => kaydir(-1); $("ileri").onclick = () => kaydir(1);
-$("menuDug").onclick = () => { $("menu").hidden = !$("menu").hidden; listeBilgi() };
+$("menuDug").onclick = () => { $("menu").hidden = !$("menu").hidden; listeBilgi(); bulutDurum() };
 function listeBilgi() { $("listeBilgi").innerHTML = liste ? `Yüklü liste: <b>${liste.kisiler.length} kişi</b>, ${esc(liste.tarih || "")} tarihli.` : "İsim listesi yüklenmedi." }
 
 function dosyaOku(inp, f) { inp.value = ""; inp.onchange = () => { const d = inp.files[0]; if (!d) return; d.text().then(t => { try { f(JSON.parse(t)) } catch (e) { alert("Dosya okunamadı: " + e.message) } }) }; inp.click() }
@@ -235,7 +250,7 @@ $("yedekAl").onclick = () => paylas(`yemek-yedek-${bugunIso()}.json`, JSON.strin
 $("yedekYukle").onclick = () => dosyaOku($("yedekDosya"), j => {
   if (!j || j.yedek !== 1) throw new Error("yedek dosyası değil");
   if (!confirm("Telefondaki yemek kayıtları bu yedekle değişsin mi?")) return;
-  liste = j.liste; kayit = j.kayit || {}; misafir = j.misafir || {}; Y("yl_liste", liste); Y("yl_kayit", kayit); Y("yl_misafir", misafir); listeBilgi(); ciz(); bildir("Yedek yüklendi");
+  liste = j.liste; kayit = j.kayit || {}; misafir = j.misafir || {}; Y("yl_liste", liste); Y("yl_kayit", kayit); Y("yl_misafir", misafir); hepsiniBekle(); listeBilgi(); ciz(); bildir("Yedek yüklendi");
 });
 
 // Ay sonu: kişi × gün × S/Ö/A, kişi toplamı, ekip toplamı; Excel (Türkçe, ; ayraçlı CSV) olarak paylaşılır
@@ -271,6 +286,42 @@ $("ayRapor").onclick = () => {
   paylas(`Yemek Listesi ${ay}.csv`, "﻿sep=;\r\n".slice(0, 1) + out.join("\r\n"), "text/csv");
 };
 
+// Bulut kaydı (2026-12-05, Anıl: "yemekçiye ihtiyaç olmadan listeyi kendim çekebileyim").
+// Yemekçi bir kez giriş yapar; her değişen gün Firestore yemek/<gün> belgesine bütün olarak yazılır.
+// İnternet yoksa gün "bekleyen"de kalır, bağlantı gelince gönderilir. Telefon kaydı esas, bulut kopyası.
+let bekleyen = L("yl_bekleyen") || [];
+function bekle(g) { if (!bekleyen.includes(g)) { bekleyen.push(g); Y("yl_bekleyen", bekleyen) } senkron() }
+function hepsiniBekle() { bekleyen = [...new Set([...bekleyen, ...Object.keys(kayit), ...Object.keys(misafir)])]; Y("yl_bekleyen", bekleyen); senkron() }
+let FA = null, gonderiyor = false;
+function bulutDurum() {
+  const u = FA && FA.auth.currentUser, b = $("bulut");
+  b.className = u ? (bekleyen.length ? "hata" : "ok") : "";
+  b.textContent = u ? (bekleyen.length ? `bulut: ${bekleyen.length} gün bekliyor` : "bulut ✓") : "bulut yok";
+  $("bulutGiris").hidden = !!u || !window.FB_AYAR;
+  $("bulutBilgi").hidden = !u;
+  if (u) $("bulutBilgi").innerHTML = `Bulut girişi: <b>${esc(u.email)}</b>. ${bekleyen.length ? bekleyen.length + " gün gönderilmeyi bekliyor." : "Bütün kayıtlar gönderildi."} <a href="#" id="bulutCikis">Çıkış</a>`;
+}
+function senkron() {
+  bulutDurum();
+  if (!FA || !FA.auth.currentUser || gonderiyor || !bekleyen.length || !navigator.onLine) return;
+  gonderiyor = true;
+  const g = bekleyen[0];
+  FA.fs.setDoc(FA.fs.doc(FA.db, "yemek", g), { isaret: kayit[g] || {}, misafir: misafir[g] || [], guncel: FA.fs.serverTimestamp() })
+    .then(() => { bekleyen = bekleyen.filter(x => x !== g); Y("yl_bekleyen", bekleyen); gonderiyor = false; senkron() })
+    .catch(() => { gonderiyor = false; bulutDurum(); setTimeout(senkron, 30000) });
+}
+if (window.FB_AYAR) fbAc(true).then(f => {
+  FA = f;
+  FA.au.onAuthStateChanged(FA.auth, u => { if (u && !L("yl_ilkGonderim")) { Y("yl_ilkGonderim", 1); hepsiniBekle() } senkron() });
+}).catch(() => {});
+$("bulutGiris").onsubmit = e => {
+  e.preventDefault(); if (!FA) return alert("İnternete bağlan, sonra tekrar dene.");
+  FA.au.signInWithEmailAndPassword(FA.auth, $("bEposta").value.trim(), $("bSifre").value)
+    .then(() => { $("bSifre").value = ""; bildir("Bulut girişi yapıldı") }).catch(() => alert("Giriş olmadı: e-posta ya da şifre yanlış."));
+};
+document.addEventListener("click", e => { if (e.target.id === "bulutCikis") { e.preventDefault(); if (confirm("Bulut girişinden çıkılsın mı? Kayıtlar merkeze gitmez.")) FA.au.signOut(FA.auth) } });
+window.addEventListener("online", senkron);
+
 // Liste siteden kendiliğinden gelir (Anıl 2026-12-04: "adam liste yüklemekten anlamaz, biz güncelleyelim").
 // Giriş/çıkışta liste.json yenilenir; uygulama her açılışta ve öne gelince çeker. İnternet yoksa son liste kalır.
 function listeCek() {
@@ -281,7 +332,7 @@ function listeCek() {
     liste = yeni; Y("yl_liste", liste); listeBilgi(); ciz();
   }).catch(() => {});
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { listeCek(); kapaliDinle() } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { listeCek(); kapaliDinle(); senkron() } });
 listeCek();
 ciz();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
