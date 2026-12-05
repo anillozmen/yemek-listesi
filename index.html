@@ -88,25 +88,30 @@ const anah = k => k.ad + "|" + k.ekip;
 function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
 const gun = () => $("tarih").value;
 
-// Kapalı öğün (2026-12-05, Anıl): admin panelinden ekip + öğün kapatılır, Firebase'den anlık gelir.
+// Kapalı öğün (2026-12-05, Anıl): admin panelinden ekip ya da kişi + öğün kapatılır, Firebase'den anlık gelir.
 // Kapalı öğün işaretlenemez ("YEMEK VERME"); önceden konmuş işaret kaldırılabilir.
-let kapali = L("yl_kapali") || {};          // {"YYYY-AA-GG": {"EKİP": {s,o,a}}}
-const kapOg = (ekip, og) => { const e = (kapali[gun()] || {})[ekip]; return !!(e && e[og]) };
-const kapListe = ekip => OG.filter(([k]) => kapOg(ekip, k));
+localStorage.removeItem("yl_kapali");
+let kapali = L("yl_kapali2") || {};         // {"YYYY-AA-GG": {ekipler:{"EKİP":{s,o,a}}, kisiler:{"AD|EKİP":{s,o,a}}}}
+const ekipOf = key => key.slice(key.indexOf("|") + 1);
+const kapOg = (key, og) => { const g = kapali[gun()] || {}, e = (g.ekipler || {})[ekipOf(key)], k = (g.kisiler || {})[key]; return !!((e && e[og]) || (k && k[og])) };
+const kapListe = key => OG.filter(([k]) => kapOg(key, k));
 const OGAD = { s: "Sabah", o: "Öğle", a: "Akşam" };
-const kapYazi = ekip => { const l = kapListe(ekip); return l.length === 3 ? "Tüm gün" : l.map(([k]) => OGAD[k]).join(", ") };
-function ogDugmeleri(durum, veri, ekip) {
-  return OG.map(([k, h]) => { const on = durum && durum[k], kp = ekip && !on && kapOg(ekip, k);
+const ogYazi = d => { const l = OG.filter(([k]) => d && d[k]); return l.length === 3 ? "Tüm gün" : l.map(([k]) => OGAD[k]).join(", ") };
+const kapYazi = key => ogYazi(Object.fromEntries(kapListe(key).map(([k]) => [k, 1])));
+function ogDugmeleri(durum, veri, key) {
+  return OG.map(([k, h]) => { const on = durum && durum[k], kp = key && !on && kapOg(key, k);
     return `<button class="og${on ? " on" : ""}${kp ? " kap" : ""}" data-og="${k}" ${veri}>${h}</button>` }).join("");
 }
 function kisiKart(ad, ekip, durum, veri, ek = "") {
-  const kp = kapListe(ekip).length;
-  return `<div class="kisi${kp ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(ekip)}</span>` : ""}</div>${ogDugmeleri(durum, veri, ekip)}</div>`;
+  const key = ad + "|" + ekip, kp = kapListe(key).length;
+  return `<div class="kisi${kp ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(key)}</span>` : ""}</div>${ogDugmeleri(durum, veri, key)}</div>`;
 }
 function cizKapali() {
-  const g = kapali[gun()] || {}, l = Object.keys(g).filter(e => OG.some(([k]) => g[e][k])).sort((a, b) => a.localeCompare(b, "tr"));
-  $("kapaliBas").hidden = !l.length;
-  $("kapaliBas").innerHTML = `<b>YEMEK KAPALI EKİPLER</b>` + l.map(e => `${esc(e)}: ${kapYazi(e)}`).join("<br>");
+  const g = kapali[gun()] || {}, acik = m => Object.keys(m || {}).filter(x => OG.some(([k]) => m[x][k])).sort((a, b) => a.localeCompare(b, "tr"));
+  const e = acik(g.ekipler), k = acik(g.kisiler);
+  $("kapaliBas").hidden = !(e.length || k.length);
+  $("kapaliBas").innerHTML = (e.length ? `<b>YEMEK KAPALI EKİPLER</b>` + e.map(x => `${esc(x)}: ${ogYazi(g.ekipler[x])}`).join("<br>") : "")
+    + (k.length ? `<b${e.length ? ' style="margin-top:8px"' : ""}>YEMEK KAPALI KİŞİLER</b>` + k.map(x => { const [ad, ek] = x.split("|"); return `${esc(ad)} (${esc(ek)}): ${ogYazi(g.kisiler[x])}` }).join("<br>") : "");
 }
 function cizSonuc() {
   const q = anahtar($("ara").value), el = $("sonuc");
@@ -155,10 +160,11 @@ function kapaliDinle() {
   fbAc().then(({ fs, db }) => {
     if (dinlenen !== g) return;
     dinle = fs.onSnapshot(fs.doc(db, "kapali", g), s => {
-      kapali[g] = (s.exists() && s.data().ekipler) || {};
+      const v = s.exists() ? s.data() : {};
+      kapali[g] = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {} };
       const sinir = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
       Object.keys(kapali).forEach(k => { if (k < sinir) delete kapali[k] });
-      Y("yl_kapali", kapali); cizKapali(); cizSonuc(); cizBugun();
+      Y("yl_kapali2", kapali); cizKapali(); cizSonuc(); cizBugun();
     }, () => { dinlenen = null });
   }).catch(() => { dinlenen = null });
 }
@@ -178,10 +184,10 @@ document.addEventListener("click", e => {
   if (b.dataset.m !== undefined) { d = misafir[gun()][+b.dataset.m]; kaydet = () => Y("yl_misafir", misafir) }
   else {
     const key = b.dataset.k !== undefined ? b.dataset.k : anah(liste.kisiler[+b.dataset.i]);
-    const ekip = key.slice(key.indexOf("|") + 1), g0 = (kayit[gun()] || {})[key];
-    if (kapOg(ekip, og) && !(g0 && g0[og])) { alert(`YEMEK VERME
+    const g0 = (kayit[gun()] || {})[key], gk = kapali[gun()] || {}, ek = (gk.ekipler || {})[ekipOf(key)];
+    if (kapOg(key, og) && !(g0 && g0[og])) { alert(`YEMEK VERME
 
-${ekip} ekibine bu gün ${OGAD[og]} kapalı.`); return }
+${ek && ek[og] ? ekipOf(key) + " ekibine" : key.split("|")[0] + " kişisine"} bu gün ${OGAD[og]} kapalı.`); return }
     const g = kayit[gun()] = kayit[gun()] || {};
     d = g[key] = g[key] || { s: 0, o: 0, a: 0 }; kaydet = () => Y("yl_kayit", kayit);
   }

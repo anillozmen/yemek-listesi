@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0e4d4a">
 <link rel="icon" href="ikon.png">
 <script src="firebase-ayar.js"></script>
-<!-- Yemek yönetim paneli (2026-12-05, Anıl): ekip + öğün kapatma/açma. Yazınca yemekçinin telefonuna anında gider.
+<!-- Yemek yönetim paneli (2026-12-05, Anıl): ekip ya da kişi + öğün kapatma/açma. Yazınca yemekçinin telefonuna anında gider.
      Yalnız Anıl'ın Firebase hesabı yazabilir (firestore.rules). Ekipler liste.json'dan (bugün çalışanlar) gelir. -->
 <style>
 :root{--bg:#f3f7f6;--kart:#fff;--fg:#1c2b2a;--soluk:#6b7c7a;--cizgi:#d5e0dd;--petrol:#0e4d4a;--yesil:#2f9e7a;--kirmizi:#b3261e;--kacik:#fde8e6;
@@ -30,6 +30,8 @@ input{padding:10px;border:1px solid var(--cizgi);border-radius:10px;background:v
 .ekip .ad{flex:1;min-width:0;font-weight:700}.ekip .ad span{display:block;font-size:12px;font-weight:400;color:var(--soluk)}
 .og{width:52px;padding:10px 0}.og.kap{background:var(--kirmizi);border-color:var(--kirmizi);color:#fff}
 .tum{width:76px;padding:10px 0;font-size:13px}
+h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:16px 0 0}
+#kisiAra{width:100%;font-size:18px;border:2px solid var(--petrol)}
 .not{font-size:13px;color:var(--soluk)}.hata{color:var(--kirmizi);font-weight:600}
 .ust{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #bildirim{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--petrol);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;max-width:90%}
@@ -48,8 +50,13 @@ input{padding:10px;border:1px solid var(--cizgi);border-radius:10px;background:v
   </form>
   <div id="panel" hidden>
     <div class="tarih"><button id="geri">‹</button><input type="date" id="tarih"><button id="ileri">›</button></div>
-    <p class="not">Kırmızı = kapalı, yemekçi o öğünü işaretleyemez ve "YEMEK VERME" görür. Değişiklik anında telefona gider.</p>
+    <p class="not">Kırmızı = kapalı (ekip ya da kişi), yemekçi o öğünü işaretleyemez ve "YEMEK VERME" görür. Değişiklik anında telefona gider.</p>
     <div class="ust"><b id="ozet"></b><button id="hepsiAc">Hepsini aç</button></div>
+    <h2>KİŞİ KAPAT</h2>
+    <div id="kapKisiler" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+    <input id="kisiAra" placeholder="İsim ara (2-3 harf)" autocomplete="off" style="margin-top:8px">
+    <div id="kisiSonuc" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+    <h2>EKİPLER</h2>
     <div id="ekipler" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
   </div>
 </div>
@@ -61,37 +68,50 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 const OG = [["s","S"],["o","Ö"],["a","A"]];
 const bugunIso = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
 function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
-let F, ekipSay = new Map(), durum = {}, dinle = null;
+let F, ekipSay = new Map(), kisiler = [], durum = { ekipler: {}, kisiler: {} }, dinle = null;
+const anahtar = s => String(s).toLocaleUpperCase("tr").replace(/[İI]/g, "I").replace(/Ç/g, "C").replace(/Ğ/g, "G").replace(/Ö/g, "O").replace(/Ş/g, "S").replace(/Ü/g, "U").replace(/\s+/g, " ").trim();
+const kapVar = d => OG.some(([k]) => d && d[k]);
+function satir(tur, ad, alt, d) {
+  const hep = OG.every(([k]) => d[k]), at = `data-tur="${tur}" data-x="${esc(ad)}"`;
+  return `<div class="ekip${kapVar(d) ? " kap" : ""}"><div class="ad">${esc(tur === "k" ? ad.split("|")[0] : ad)}<span>${esc(alt)}</span></div>`
+    + OG.map(([k, h]) => `<button class="og${d[k] ? " kap" : ""}" ${at} data-og="${k}">${h}</button>`).join("")
+    + `<button class="tum" ${at} data-tum="${hep ? 0 : 1}">${hep ? "Aç" : "Tüm gün"}</button></div>`;
+}
+function cizKisi() {
+  const kk = durum.kisiler, kap = Object.keys(kk).filter(x => kapVar(kk[x])).sort((a, b) => a.localeCompare(b, "tr"));
+  $("kapKisiler").innerHTML = kap.map(x => satir("k", x, x.split("|")[1], kk[x])).join("") || `<div class="not">Kapalı kişi yok.</div>`;
+  const q = anahtar($("kisiAra").value);
+  if (q.length < 2) { $("kisiSonuc").innerHTML = ""; return }
+  const p = q.split(" "), bul = kisiler.filter(k => { const a = anahtar(k.ad); return p.every(x => a.includes(x)) }).slice(0, 20);
+  $("kisiSonuc").innerHTML = bul.map(k => { const key = k.ad + "|" + k.ekip; return satir("k", key, k.ekip, kk[key] || {}) }).join("") || `<div class="not">Bulunamadı.</div>`;
+}
+$("kisiAra").oninput = cizKisi;
 const gun = () => $("tarih").value;
 
 function ciz() {
-  const adlar = [...new Set([...ekipSay.keys(), ...Object.keys(durum)])].sort((a, b) => a.localeCompare(b, "tr"));
-  const kapSay = adlar.filter(e => OG.some(([k]) => durum[e] && durum[e][k])).length;
-  $("ozet").textContent = kapSay ? `${kapSay} ekipte kapalı öğün var` : "Bütün ekipler açık";
-  $("ekipler").innerHTML = adlar.map(e => {
-    const d = durum[e] || {}, hep = OG.every(([k]) => d[k]);
-    return `<div class="ekip${OG.some(([k]) => d[k]) ? " kap" : ""}"><div class="ad">${esc(e)}<span>${ekipSay.get(e) ? ekipSay.get(e) + " kişi" : "bugünkü listede yok"}</span></div>`
-      + OG.map(([k, h]) => `<button class="og${d[k] ? " kap" : ""}" data-e="${esc(e)}" data-og="${k}">${h}</button>`).join("")
-      + `<button class="tum" data-e="${esc(e)}" data-tum="${hep ? 0 : 1}">${hep ? "Aç" : "Tüm gün"}</button></div>`;
-  }).join("") || `<div class="not">Ekip listesi gelmedi.</div>`;
+  const de = durum.ekipler, adlar = [...new Set([...ekipSay.keys(), ...Object.keys(de)])].sort((a, b) => a.localeCompare(b, "tr"));
+  const kapE = adlar.filter(e => kapVar(de[e])).length, kapK = Object.keys(durum.kisiler).filter(x => kapVar(durum.kisiler[x])).length;
+  $("ozet").textContent = kapE || kapK ? [kapE && `${kapE} ekip`, kapK && `${kapK} kişi`].filter(Boolean).join(", ") + " kapalı" : "Herkes açık";
+  $("ekipler").innerHTML = adlar.map(e => satir("e", e, ekipSay.get(e) ? ekipSay.get(e) + " kişi" : "bugünkü listede yok", de[e] || {})).join("") || `<div class="not">Ekip listesi gelmedi.</div>`;
+  cizKisi();
 }
+const temizle = m => { const t = {}; for (const [x, d] of Object.entries(m)) if (kapVar(d)) t[x] = { s: !!d.s, o: !!d.o, a: !!d.a }; return t };
 function yaz(yeni, mesaj) {
-  const temiz = {};
-  for (const [e, d] of Object.entries(yeni)) if (OG.some(([k]) => d[k])) temiz[e] = { s: !!d.s, o: !!d.o, a: !!d.a };
-  F.fs.setDoc(F.fs.doc(F.db, "kapali", gun()), { ekipler: temiz, guncel: F.fs.serverTimestamp() })
+  F.fs.setDoc(F.fs.doc(F.db, "kapali", gun()), { ekipler: temizle(yeni.ekipler), kisiler: temizle(yeni.kisiler), guncel: F.fs.serverTimestamp() })
     .then(() => bildir(mesaj)).catch(e => alert("Kaydedilemedi: " + e.message));
 }
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-e]"); if (!b) return;
-  const ekip = b.dataset.e, yeni = JSON.parse(JSON.stringify(durum)), d = yeni[ekip] = yeni[ekip] || {};
-  if (b.dataset.tum !== undefined) { const v = b.dataset.tum === "1"; OG.forEach(([k]) => d[k] = v); yaz(yeni, `${ekip}: ${v ? "tüm gün kapandı" : "açıldı"}`) }
-  else { const k = b.dataset.og; d[k] = !d[k]; yaz(yeni, `${ekip} ${OG.find(x => x[0] === k)[1]}: ${d[k] ? "kapandı" : "açıldı"}`) }
+  const b = e.target.closest("[data-tur]"); if (!b) return;
+  const x = b.dataset.x, yeni = JSON.parse(JSON.stringify(durum)), m = yeni[b.dataset.tur === "k" ? "kisiler" : "ekipler"], d = m[x] = m[x] || {};
+  const ad = b.dataset.tur === "k" ? x.split("|")[0] : x;
+  if (b.dataset.tum !== undefined) { const v = b.dataset.tum === "1"; OG.forEach(([k]) => d[k] = v); yaz(yeni, `${ad}: ${v ? "tüm gün kapandı" : "açıldı"}`) }
+  else { const k = b.dataset.og; d[k] = !d[k]; yaz(yeni, `${ad} ${OG.find(y => y[0] === k)[1]}: ${d[k] ? "kapandı" : "açıldı"}`) }
 });
-$("hepsiAc").onclick = () => { if (Object.keys(durum).length && confirm("Bu gün bütün ekipler açılsın mı?")) yaz({}, "Hepsi açıldı") };
+$("hepsiAc").onclick = () => { if ((Object.keys(durum.ekipler).length || Object.keys(durum.kisiler).length) && confirm("Bu gün bütün ekip ve kişiler açılsın mı?")) yaz({ ekipler: {}, kisiler: {} }, "Hepsi açıldı") };
 function gunDinle() {
   if (dinle) dinle();
-  durum = {}; ciz();
-  dinle = F.fs.onSnapshot(F.fs.doc(F.db, "kapali", gun()), s => { durum = (s.exists() && s.data().ekipler) || {}; ciz() },
+  durum = { ekipler: {}, kisiler: {} }; ciz();
+  dinle = F.fs.onSnapshot(F.fs.doc(F.db, "kapali", gun()), s => { const v = s.exists() ? s.data() : {}; durum = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {} }; ciz() },
     e => { $("durum").innerHTML = `<span class="hata">Okunamadı: ${esc(e.message)}</span>` });
 }
 $("tarih").value = bugunIso();
@@ -100,7 +120,7 @@ const kaydir = n => { const d = new Date(gun() + "T12:00"); d.setDate(d.getDate(
 $("geri").onclick = () => kaydir(-1); $("ileri").onclick = () => kaydir(1);
 
 fetch("liste.json", { cache: "no-store" }).then(r => r.json()).then(j => {
-  ekipSay = new Map(); (j.kisiler || []).forEach(k => ekipSay.set(k.ekip, (ekipSay.get(k.ekip) || 0) + 1)); ciz();
+  kisiler = j.kisiler || []; ekipSay = new Map(); kisiler.forEach(k => ekipSay.set(k.ekip, (ekipSay.get(k.ekip) || 0) + 1)); ciz();
 }).catch(() => {});
 
 fbAc(true).then(f => {
