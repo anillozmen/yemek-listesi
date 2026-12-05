@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Yemek Yönetim</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0e4d4a">
+<link rel="icon" href="ikon.png">
+<script src="firebase-ayar.js"></script>
+<!-- Yemek yönetim paneli (2026-12-05, Anıl): ekip + öğün kapatma/açma. Yazınca yemekçinin telefonuna anında gider.
+     Yalnız Anıl'ın Firebase hesabı yazabilir (firestore.rules). Ekipler liste.json'dan (bugün çalışanlar) gelir. -->
+<style>
+:root{--bg:#f3f7f6;--kart:#fff;--fg:#1c2b2a;--soluk:#6b7c7a;--cizgi:#d5e0dd;--petrol:#0e4d4a;--yesil:#2f9e7a;--kirmizi:#b3261e;--kacik:#fde8e6;
+  --font:'Segoe UI',system-ui,-apple-system,Roboto,Arial,sans-serif;color-scheme:light}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:var(--font);font-size:16px}
+[hidden]{display:none!important}
+.sar{max-width:640px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top,0px)) 14px 40px;display:flex;flex-direction:column;gap:12px}
+header small{display:block;font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--soluk)}
+header h1{margin:2px 0 0;font-size:22px;color:var(--petrol)}
+button,input{font:inherit}
+button{font-weight:600;border-radius:10px;border:1px solid var(--cizgi);background:var(--kart);color:var(--fg);padding:10px 12px;cursor:pointer}
+input{padding:10px;border:1px solid var(--cizgi);border-radius:10px;background:var(--kart);color:var(--fg)}
+.giris{display:flex;flex-direction:column;gap:8px;background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:14px}
+.ana{background:var(--petrol);color:#fff;border-color:var(--petrol)}
+.tarih{display:flex;gap:8px}.tarih input{flex:1;min-width:0}
+.ekip{background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:6px}
+.ekip.kap{border:2px solid var(--kirmizi);background:var(--kacik)}
+.ekip .ad{flex:1;min-width:0;font-weight:700}.ekip .ad span{display:block;font-size:12px;font-weight:400;color:var(--soluk)}
+.og{width:52px;padding:10px 0}.og.kap{background:var(--kirmizi);border-color:var(--kirmizi);color:#fff}
+.tum{width:76px;padding:10px 0;font-size:13px}
+.not{font-size:13px;color:var(--soluk)}.hata{color:var(--kirmizi);font-weight:600}
+.ust{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#bildirim{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--petrol);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;max-width:90%}
+#bildirim.ac{opacity:1}
+</style>
+</head>
+<body>
+<div class="sar">
+  <header class="ust"><div><small>ÖZYEĞİN YURT 7</small><h1>Yemek Yönetim</h1></div><button id="cikis" hidden>Çıkış</button></header>
+  <div id="durum" class="not">Yükleniyor…</div>
+  <form id="giris" class="giris" hidden>
+    <b>Giriş</b>
+    <input id="eposta" type="email" placeholder="E-posta" autocomplete="username" required>
+    <input id="sifre" type="password" placeholder="Şifre" autocomplete="current-password" required>
+    <button class="ana">Giriş yap</button>
+  </form>
+  <div id="panel" hidden>
+    <div class="tarih"><button id="geri">‹</button><input type="date" id="tarih"><button id="ileri">›</button></div>
+    <p class="not">Kırmızı = kapalı, yemekçi o öğünü işaretleyemez ve "YEMEK VERME" görür. Değişiklik anında telefona gider.</p>
+    <div class="ust"><b id="ozet"></b><button id="hepsiAc">Hepsini aç</button></div>
+    <div id="ekipler" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div>
+  </div>
+</div>
+<div id="bildirim"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const OG = [["s","S"],["o","Ö"],["a","A"]];
+const bugunIso = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
+function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
+let F, ekipSay = new Map(), durum = {}, dinle = null;
+const gun = () => $("tarih").value;
+
+function ciz() {
+  const adlar = [...new Set([...ekipSay.keys(), ...Object.keys(durum)])].sort((a, b) => a.localeCompare(b, "tr"));
+  const kapSay = adlar.filter(e => OG.some(([k]) => durum[e] && durum[e][k])).length;
+  $("ozet").textContent = kapSay ? `${kapSay} ekipte kapalı öğün var` : "Bütün ekipler açık";
+  $("ekipler").innerHTML = adlar.map(e => {
+    const d = durum[e] || {}, hep = OG.every(([k]) => d[k]);
+    return `<div class="ekip${OG.some(([k]) => d[k]) ? " kap" : ""}"><div class="ad">${esc(e)}<span>${ekipSay.get(e) ? ekipSay.get(e) + " kişi" : "bugünkü listede yok"}</span></div>`
+      + OG.map(([k, h]) => `<button class="og${d[k] ? " kap" : ""}" data-e="${esc(e)}" data-og="${k}">${h}</button>`).join("")
+      + `<button class="tum" data-e="${esc(e)}" data-tum="${hep ? 0 : 1}">${hep ? "Aç" : "Tüm gün"}</button></div>`;
+  }).join("") || `<div class="not">Ekip listesi gelmedi.</div>`;
+}
+function yaz(yeni, mesaj) {
+  const temiz = {};
+  for (const [e, d] of Object.entries(yeni)) if (OG.some(([k]) => d[k])) temiz[e] = { s: !!d.s, o: !!d.o, a: !!d.a };
+  F.fs.setDoc(F.fs.doc(F.db, "kapali", gun()), { ekipler: temiz, guncel: F.fs.serverTimestamp() })
+    .then(() => bildir(mesaj)).catch(e => alert("Kaydedilemedi: " + e.message));
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-e]"); if (!b) return;
+  const ekip = b.dataset.e, yeni = JSON.parse(JSON.stringify(durum)), d = yeni[ekip] = yeni[ekip] || {};
+  if (b.dataset.tum !== undefined) { const v = b.dataset.tum === "1"; OG.forEach(([k]) => d[k] = v); yaz(yeni, `${ekip}: ${v ? "tüm gün kapandı" : "açıldı"}`) }
+  else { const k = b.dataset.og; d[k] = !d[k]; yaz(yeni, `${ekip} ${OG.find(x => x[0] === k)[1]}: ${d[k] ? "kapandı" : "açıldı"}`) }
+});
+$("hepsiAc").onclick = () => { if (Object.keys(durum).length && confirm("Bu gün bütün ekipler açılsın mı?")) yaz({}, "Hepsi açıldı") };
+function gunDinle() {
+  if (dinle) dinle();
+  durum = {}; ciz();
+  dinle = F.fs.onSnapshot(F.fs.doc(F.db, "kapali", gun()), s => { durum = (s.exists() && s.data().ekipler) || {}; ciz() },
+    e => { $("durum").innerHTML = `<span class="hata">Okunamadı: ${esc(e.message)}</span>` });
+}
+$("tarih").value = bugunIso();
+$("tarih").onchange = gunDinle;
+const kaydir = n => { const d = new Date(gun() + "T12:00"); d.setDate(d.getDate() + n); $("tarih").value = d.toISOString().slice(0, 10); gunDinle() };
+$("geri").onclick = () => kaydir(-1); $("ileri").onclick = () => kaydir(1);
+
+fetch("liste.json", { cache: "no-store" }).then(r => r.json()).then(j => {
+  ekipSay = new Map(); (j.kisiler || []).forEach(k => ekipSay.set(k.ekip, (ekipSay.get(k.ekip) || 0) + 1)); ciz();
+}).catch(() => {});
+
+fbAc(true).then(f => {
+  F = f;
+  F.au.onAuthStateChanged(F.auth, u => {
+    $("giris").hidden = !!u; $("panel").hidden = !u; $("cikis").hidden = !u;
+    $("durum").textContent = u ? `Girişli: ${u.email}` : "Yönetim için giriş yap.";
+    if (u) gunDinle(); else if (dinle) { dinle(); dinle = null }
+  });
+}).catch(e => { $("durum").innerHTML = `<span class="hata">Firebase açılamadı: ${esc(e.message)}</span>` });
+$("giris").onsubmit = e => {
+  e.preventDefault();
+  F.au.signInWithEmailAndPassword(F.auth, $("eposta").value.trim(), $("sifre").value)
+    .then(() => { $("sifre").value = "" }).catch(() => alert("Giriş olmadı: e-posta ya da şifre yanlış."));
+};
+$("cikis").onclick = () => F.au.signOut(F.auth);
+</script>
+</body>
+</html>

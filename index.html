@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#0e4d4a">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="ikon.png">
+<script src="firebase-ayar.js"></script>
 <!-- İsimli yemek listesi (2026-12-04, Anıl): yemekçi telefondan isim yazar, S/Ö/A işaretler.
      İsim listesi programdan çıkan dosyayla yüklenir; veri yalnız bu telefonda (localStorage), internet gerekmez.
      Listede olmayana yemek verilmez; istenirse misafire yazılır. Ay sonu Excel (CSV) paylaşılır. -->
@@ -42,6 +43,11 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
 .etiket{font-size:10px;font-weight:700;background:#f5c542;color:#3a2c00;border-radius:4px;padding:1px 5px;margin-left:4px}
 #bildirim{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--petrol);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;max-width:90%}
 #bildirim.ac{opacity:1}
+.og.kap{background:var(--kacik);border:2px solid var(--kirmizi);color:var(--kirmizi);text-decoration:line-through}
+.kisi.kapali{border:2px solid var(--kirmizi)}
+.kisi .ad .uyar{display:block;font-size:13px;font-weight:700;color:var(--kirmizi)}
+#kapaliBas{background:var(--kacik);border:2px solid var(--kirmizi);border-radius:12px;padding:10px 12px;color:var(--kirmizi);font-size:14px}
+#kapaliBas b{display:block;font-size:15px;margin-bottom:2px}
 </style>
 </head>
 <body>
@@ -58,6 +64,7 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
   <input type="file" id="yedekDosya" accept=".json,application/json" hidden>
   <div class="tarih"><button id="geri">‹</button><input type="date" id="tarih"><button id="ileri">›</button></div>
   <div class="top"><div><span>SABAH</span><b id="tS">0</b></div><div><span>ÖĞLE</span><b id="tO">0</b></div><div><span>AKŞAM</span><b id="tA">0</b></div><div><span>MİSAFİR</span><b id="tM">0</b></div></div>
+  <div id="kapaliBas" hidden></div>
   <input id="ara" placeholder="İsim yaz (2-3 harf yeter)" autocomplete="off" autocapitalize="characters">
   <div id="sonuc" class="liste"></div>
   <h2 id="bugunBas">BU GÜN YEMEK ALANLAR</h2>
@@ -81,8 +88,25 @@ const anah = k => k.ad + "|" + k.ekip;
 function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
 const gun = () => $("tarih").value;
 
-function ogDugmeleri(durum, veri) {
-  return OG.map(([k, h]) => `<button class="og${durum && durum[k] ? " on" : ""}" data-og="${k}" ${veri}>${h}</button>`).join("");
+// Kapalı öğün (2026-12-05, Anıl): admin panelinden ekip + öğün kapatılır, Firebase'den anlık gelir.
+// Kapalı öğün işaretlenemez ("YEMEK VERME"); önceden konmuş işaret kaldırılabilir.
+let kapali = L("yl_kapali") || {};          // {"YYYY-AA-GG": {"EKİP": {s,o,a}}}
+const kapOg = (ekip, og) => { const e = (kapali[gun()] || {})[ekip]; return !!(e && e[og]) };
+const kapListe = ekip => OG.filter(([k]) => kapOg(ekip, k));
+const OGAD = { s: "Sabah", o: "Öğle", a: "Akşam" };
+const kapYazi = ekip => { const l = kapListe(ekip); return l.length === 3 ? "Tüm gün" : l.map(([k]) => OGAD[k]).join(", ") };
+function ogDugmeleri(durum, veri, ekip) {
+  return OG.map(([k, h]) => { const on = durum && durum[k], kp = ekip && !on && kapOg(ekip, k);
+    return `<button class="og${on ? " on" : ""}${kp ? " kap" : ""}" data-og="${k}" ${veri}>${h}</button>` }).join("");
+}
+function kisiKart(ad, ekip, durum, veri, ek = "") {
+  const kp = kapListe(ekip).length;
+  return `<div class="kisi${kp ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(ekip)}</span>` : ""}</div>${ogDugmeleri(durum, veri, ekip)}</div>`;
+}
+function cizKapali() {
+  const g = kapali[gun()] || {}, l = Object.keys(g).filter(e => OG.some(([k]) => g[e][k])).sort((a, b) => a.localeCompare(b, "tr"));
+  $("kapaliBas").hidden = !l.length;
+  $("kapaliBas").innerHTML = `<b>YEMEK KAPALI EKİPLER</b>` + l.map(e => `${esc(e)}: ${kapYazi(e)}`).join("<br>");
 }
 function cizSonuc() {
   const q = anahtar($("ara").value), el = $("sonuc");
@@ -101,7 +125,7 @@ function cizSonuc() {
     };
     return;
   }
-  el.innerHTML = bul.map((k, i) => `<div class="kisi"><div class="ad"><b>${esc(k.ad)}</b><span>${esc(k.ekip)}</span></div>${ogDugmeleri(g[anah(k)], `data-i="${liste.kisiler.indexOf(k)}"`)}</div>`).join("");
+  el.innerHTML = bul.map(k => kisiKart(k.ad, k.ekip, g[anah(k)], `data-i="${liste.kisiler.indexOf(k)}"`)).join("");
 }
 function cizBugun() {
   const g = kayit[gun()] || {}, m = misafir[gun()] || [];
@@ -111,7 +135,7 @@ function cizBugun() {
     if (!(d.s || d.o || d.a)) continue;
     OG.forEach(([k]) => t[k] += d[k] ? 1 : 0);
     const [ad, ekip] = key.split("|");
-    sat.push({ ad, ekip, d, html: `<div class="kisi"><div class="ad"><b>${esc(ad)}</b><span>${esc(ekip)}</span></div>${ogDugmeleri(d, `data-k="${esc(key)}"`)}</div>` });
+    sat.push({ ad, ekip, d, html: kisiKart(ad, ekip, d, `data-k="${esc(key)}"`) });
   }
   m.forEach((x, i) => {
     OG.forEach(([k]) => t[k] += x[k] ? 1 : 0);
@@ -121,7 +145,23 @@ function cizBugun() {
   $("bugun").innerHTML = sat.map(x => x.html).join("") || `<div class="bilgi">Bu gün için işaretleme yok.</div>`;
   $("tS").textContent = t.s; $("tO").textContent = t.o; $("tA").textContent = t.a; $("tM").textContent = m.length;
 }
-function ciz() { cizSonuc(); cizBugun(); }
+function ciz() { cizKapali(); cizSonuc(); cizBugun(); kapaliDinle(); }
+
+// Firebase'den seçili günün kapalı ekiplerini canlı dinler; internet yoksa son bilinen hal kalır.
+let dinle = null, dinlenen = null;
+function kapaliDinle() {
+  const g = gun(); if (dinlenen === g || !window.FB_AYAR) return;
+  if (dinle) { dinle(); dinle = null } dinlenen = g;
+  fbAc().then(({ fs, db }) => {
+    if (dinlenen !== g) return;
+    dinle = fs.onSnapshot(fs.doc(db, "kapali", g), s => {
+      kapali[g] = (s.exists() && s.data().ekipler) || {};
+      const sinir = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+      Object.keys(kapali).forEach(k => { if (k < sinir) delete kapali[k] });
+      Y("yl_kapali", kapali); cizKapali(); cizSonuc(); cizBugun();
+    }, () => { dinlenen = null });
+  }).catch(() => { dinlenen = null });
+}
 
 // Öğün düğmesi: işaretle; kaldırmak için onay (yanlışlıkla silinmesin)
 document.addEventListener("click", e => {
@@ -138,6 +178,10 @@ document.addEventListener("click", e => {
   if (b.dataset.m !== undefined) { d = misafir[gun()][+b.dataset.m]; kaydet = () => Y("yl_misafir", misafir) }
   else {
     const key = b.dataset.k !== undefined ? b.dataset.k : anah(liste.kisiler[+b.dataset.i]);
+    const ekip = key.slice(key.indexOf("|") + 1), g0 = (kayit[gun()] || {})[key];
+    if (kapOg(ekip, og) && !(g0 && g0[og])) { alert(`YEMEK VERME
+
+${ekip} ekibine bu gün ${OGAD[og]} kapalı.`); return }
     const g = kayit[gun()] = kayit[gun()] || {};
     d = g[key] = g[key] || { s: 0, o: 0, a: 0 }; kaydet = () => Y("yl_kayit", kayit);
   }
@@ -216,7 +260,7 @@ function listeCek() {
     liste = yeni; Y("yl_liste", liste); listeBilgi(); ciz();
   }).catch(() => {});
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) listeCek() });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { listeCek(); kapaliDinle() } });
 listeCek();
 ciz();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
