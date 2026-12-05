@@ -160,8 +160,7 @@ $("cikis").onclick = () => F.au.signOut(F.auth);
 const h = v => `"${String(v).replace(/"/g, '""')}"`;
 const OGAD = { s: "Sabah", o: "Öğle", a: "Akşam" };
 function indir(ad, satirlar) {
-  const blob = new Blob(["﻿" + satirlar.join("
-")], { type: "text/csv" }), f = new File([blob], ad, { type: "text/csv" });
+  const blob = new Blob([String.fromCharCode(0xFEFF) + satirlar.join(String.fromCharCode(13, 10))], { type: "text/csv" }), f = new File([blob], ad, { type: "text/csv" });
   if (navigator.canShare && /Android|iPhone/i.test(navigator.userAgent) && navigator.canShare({ files: [f] })) return navigator.share({ files: [f], title: ad }).catch(() => {});
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
