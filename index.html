@@ -48,6 +48,8 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
 .kisi .ad .uyar{display:block;font-size:13px;font-weight:700;color:var(--kirmizi)}
 #kapaliBas{background:var(--kacik);border:2px solid var(--kirmizi);border-radius:12px;padding:10px 12px;color:var(--kirmizi);font-size:14px}
 #kapaliBas b{display:block;font-size:15px;margin-bottom:2px}
+#sinirBas{background:var(--acik);border:2px solid var(--petrol);border-radius:12px;padding:10px 12px;color:var(--petrol);font-size:14px}
+#sinirBas b{display:block;font-size:15px;margin-bottom:2px}#sinirBas .dold{color:var(--kirmizi);font-weight:700}
 </style>
 </head>
 <body>
@@ -65,6 +67,7 @@ h2{font-size:13px;letter-spacing:.1em;color:var(--soluk);margin:8px 0 0}
   <div class="tarih"><button id="geri">‹</button><input type="date" id="tarih"><button id="ileri">›</button></div>
   <div class="top"><div><span>SABAH</span><b id="tS">0</b></div><div><span>ÖĞLE</span><b id="tO">0</b></div><div><span>AKŞAM</span><b id="tA">0</b></div><div><span>MİSAFİR</span><b id="tM">0</b></div></div>
   <div id="kapaliBas" hidden></div>
+  <div id="sinirBas" hidden></div>
   <input id="ara" placeholder="İsim yaz (2-3 harf yeter)" autocomplete="off" autocapitalize="characters">
   <div id="sonuc" class="liste"></div>
   <h2 id="bugunBas">BU GÜN YEMEK ALANLAR</h2>
@@ -98,17 +101,26 @@ const kapListe = key => OG.filter(([k]) => kapOg(key, k));
 const OGAD = { s: "Sabah", o: "Öğle", a: "Akşam" };
 const ogYazi = d => { const l = OG.filter(([k]) => d && d[k]); return l.length === 3 ? "Tüm gün" : l.map(([k]) => OGAD[k]).join(", ") };
 const kapYazi = key => ogYazi(Object.fromEntries(kapListe(key).map(([k]) => [k, 1])));
+// Kişi sınırı (2026-12-05, Anıl): admin o gün ekip + öğün için en çok kaç kişi yiyeceğini yazar.
+// Sayım bu telefondaki işaretlerden; sınır dolunca listede olsa da yeni kişi işaretlenemez.
+const sinirOf = (ekip, og) => { const v = (((kapali[gun()] || {}).sinir || {})[ekip] || {})[og]; return Number.isInteger(v) ? v : null };
+const sayi = (ekip, og) => Object.entries(kayit[gun()] || {}).filter(([key, d]) => ekipOf(key) === ekip && d[og]).length;
+const doldu = (key, og) => { const l = sinirOf(ekipOf(key), og); return l !== null && sayi(ekipOf(key), og) >= l };
 function ogDugmeleri(durum, veri, key) {
-  return OG.map(([k, h]) => { const on = durum && durum[k], kp = key && !on && kapOg(key, k);
+  return OG.map(([k, h]) => { const on = durum && durum[k], kp = key && !on && (kapOg(key, k) || doldu(key, k));
     return `<button class="og${on ? " on" : ""}${kp ? " kap" : ""}" data-og="${k}" ${veri}>${h}</button>` }).join("");
 }
 function kisiKart(ad, ekip, durum, veri, ek = "") {
   const key = ad + "|" + ekip, kp = kapListe(key).length;
-  return `<div class="kisi${kp ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(key)}</span>` : ""}</div>${ogDugmeleri(durum, veri, key)}</div>`;
+  const dl = OG.filter(([k]) => !(durum && durum[k]) && !kapOg(key, k) && doldu(key, k));
+  return `<div class="kisi${kp || dl.length ? " kapali" : ""}"><div class="ad"><b>${esc(ad)}${ek}</b><span>${esc(ekip)}</span>${kp ? `<span class="uyar">YEMEK VERME: ${kapYazi(key)}</span>` : ""}${dl.length ? `<span class="uyar">SINIR DOLDU: ${dl.map(([k]) => `${OGAD[k]} ${sayi(ekip, k)}/${sinirOf(ekip, k)}`).join(", ")}</span>` : ""}</div>${ogDugmeleri(durum, veri, key)}</div>`;
 }
 function cizKapali() {
   const g = kapali[gun()] || {}, acik = m => Object.keys(m || {}).filter(x => OG.some(([k]) => m[x][k])).sort((a, b) => a.localeCompare(b, "tr"));
-  const e = acik(g.ekipler), k = acik(g.kisiler);
+  const e = acik(g.ekipler), k = acik(g.kisiler), sn = Object.keys(g.sinir || {}).sort((a, b) => a.localeCompare(b, "tr"));
+  $("sinirBas").hidden = !sn.length;
+  $("sinirBas").innerHTML = `<b>KİŞİ SINIRLARI</b>` + sn.map(x => `${esc(x)}: ` + OG.filter(([o]) => sinirOf(x, o) !== null).map(([o, h]) => { const n = sayi(x, o), l = sinirOf(x, o);
+    return `<span class="${n >= l ? "dold" : ""}">${h} ${n}/${l}</span>` }).join(" · ")).join("<br>");
   $("kapaliBas").hidden = !(e.length || k.length);
   $("kapaliBas").innerHTML = (e.length ? `<b>YEMEK KAPALI EKİPLER</b>` + e.map(x => `${esc(x)}: ${ogYazi(g.ekipler[x])}`).join("<br>") : "")
     + (k.length ? `<b${e.length ? ' style="margin-top:8px"' : ""}>YEMEK KAPALI KİŞİLER</b>` + k.map(x => { const [ad, ek] = x.split("|"); return `${esc(ad)} (${esc(ek)}): ${ogYazi(g.kisiler[x])}` }).join("<br>") : "");
@@ -161,7 +173,7 @@ function kapaliDinle() {
     if (dinlenen !== g) return;
     dinle = fs.onSnapshot(fs.doc(db, "kapali", g), s => {
       const v = s.exists() ? s.data() : {};
-      kapali[g] = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {} };
+      kapali[g] = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {}, sinir: v.sinir || {} };
       const sinir = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
       Object.keys(kapali).forEach(k => { if (k < sinir) delete kapali[k] });
       Y("yl_kapali2", kapali); cizKapali(); cizSonuc(); cizBugun();
@@ -188,6 +200,9 @@ document.addEventListener("click", e => {
     if (kapOg(key, og) && !(g0 && g0[og])) { alert(`YEMEK VERME
 
 ${ek && ek[og] ? ekipOf(key) + " ekibine" : key.split("|")[0] + " kişisine"} bu gün ${OGAD[og]} kapalı.`); return }
+    if (doldu(key, og) && !(g0 && g0[og])) { const e = ekipOf(key); alert(`YEMEK VERME
+
+${e} ekibinin ${OGAD[og]} sınırı doldu (${sayi(e, og)}/${sinirOf(e, og)}).`); return }
     const g = kayit[gun()] = kayit[gun()] || {};
     d = g[key] = g[key] || { s: 0, o: 0, a: 0 }; kaydet = () => Y("yl_kayit", kayit);
   }

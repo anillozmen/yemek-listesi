@@ -25,7 +25,9 @@ input{padding:10px;border:1px solid var(--cizgi);border-radius:10px;background:v
 .giris{display:flex;flex-direction:column;gap:8px;background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:14px}
 .ana{background:var(--petrol);color:#fff;border-color:var(--petrol)}
 .tarih{display:flex;gap:8px}.tarih input{flex:1;min-width:0}
-.ekip{background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:6px}
+.ekip{background:var(--kart);border:1px solid var(--cizgi);border-radius:12px;padding:10px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.sinir{flex-basis:100%;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--soluk)}
+.sinir input{width:58px;padding:6px;text-align:center}.sinir input.dolu{border:2px solid var(--petrol);font-weight:700;color:var(--petrol)}
 .ekip.kap{border:2px solid var(--kirmizi);background:var(--kacik)}
 .ekip .ad{flex:1;min-width:0;font-weight:700}.ekip .ad span{display:block;font-size:12px;font-weight:400;color:var(--soluk)}
 .og{width:52px;padding:10px 0}.og.kap{background:var(--kirmizi);border-color:var(--kirmizi);color:#fff}
@@ -68,14 +70,17 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">"
 const OG = [["s","S"],["o","Ö"],["a","A"]];
 const bugunIso = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
 function bildir(t) { const b = $("bildirim"); b.textContent = t; b.classList.add("ac"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("ac"), 1800) }
-let F, ekipSay = new Map(), kisiler = [], durum = { ekipler: {}, kisiler: {} }, dinle = null;
+let F, ekipSay = new Map(), kisiler = [], durum = { ekipler: {}, kisiler: {}, sinir: {} }, dinle = null;
 const anahtar = s => String(s).toLocaleUpperCase("tr").replace(/[İI]/g, "I").replace(/Ç/g, "C").replace(/Ğ/g, "G").replace(/Ö/g, "O").replace(/Ş/g, "S").replace(/Ü/g, "U").replace(/\s+/g, " ").trim();
 const kapVar = d => OG.some(([k]) => d && d[k]);
 function satir(tur, ad, alt, d) {
   const hep = OG.every(([k]) => d[k]), at = `data-tur="${tur}" data-x="${esc(ad)}"`;
   return `<div class="ekip${kapVar(d) ? " kap" : ""}"><div class="ad">${esc(tur === "k" ? ad.split("|")[0] : ad)}<span>${esc(alt)}</span></div>`
     + OG.map(([k, h]) => `<button class="og${d[k] ? " kap" : ""}" ${at} data-og="${k}">${h}</button>`).join("")
-    + `<button class="tum" ${at} data-tum="${hep ? 0 : 1}">${hep ? "Aç" : "Tüm gün"}</button></div>`;
+    + `<button class="tum" ${at} data-tum="${hep ? 0 : 1}">${hep ? "Aç" : "Tüm gün"}</button>`
+    + (tur === "e" ? `<div class="sinir">Kişi sınırı:${OG.map(([k, h]) => { const v = (durum.sinir[ad] || {})[k];
+        return ` ${h} <input type="number" min="0" inputmode="numeric" placeholder="—" class="${v != null ? "dolu" : ""}" data-sinir="${esc(ad)}" data-og="${k}" value="${v != null ? v : ""}">` }).join("")}</div>` : "")
+    + `</div>`;
 }
 function cizKisi() {
   const kk = durum.kisiler, kap = Object.keys(kk).filter(x => kapVar(kk[x])).sort((a, b) => a.localeCompare(b, "tr"));
@@ -91,13 +96,15 @@ const gun = () => $("tarih").value;
 function ciz() {
   const de = durum.ekipler, adlar = [...new Set([...ekipSay.keys(), ...Object.keys(de)])].sort((a, b) => a.localeCompare(b, "tr"));
   const kapE = adlar.filter(e => kapVar(de[e])).length, kapK = Object.keys(durum.kisiler).filter(x => kapVar(durum.kisiler[x])).length;
-  $("ozet").textContent = kapE || kapK ? [kapE && `${kapE} ekip`, kapK && `${kapK} kişi`].filter(Boolean).join(", ") + " kapalı" : "Herkes açık";
+  const sinS = Object.keys(durum.sinir).length;
+  $("ozet").textContent = (kapE || kapK ? [kapE && `${kapE} ekip`, kapK && `${kapK} kişi`].filter(Boolean).join(", ") + " kapalı" : "Herkes açık") + (sinS ? ` · ${sinS} ekipte sınır` : "");
   $("ekipler").innerHTML = adlar.map(e => satir("e", e, ekipSay.get(e) ? ekipSay.get(e) + " kişi" : "bugünkü listede yok", de[e] || {})).join("") || `<div class="not">Ekip listesi gelmedi.</div>`;
   cizKisi();
 }
+const temizleS = m => { const t = {}; for (const [x, d] of Object.entries(m || {})) { const o = {}; OG.forEach(([k]) => { if (Number.isInteger(d[k]) && d[k] >= 0) o[k] = d[k] }); if (Object.keys(o).length) t[x] = o } return t };
 const temizle = m => { const t = {}; for (const [x, d] of Object.entries(m)) if (kapVar(d)) t[x] = { s: !!d.s, o: !!d.o, a: !!d.a }; return t };
 function yaz(yeni, mesaj) {
-  F.fs.setDoc(F.fs.doc(F.db, "kapali", gun()), { ekipler: temizle(yeni.ekipler), kisiler: temizle(yeni.kisiler), guncel: F.fs.serverTimestamp() })
+  F.fs.setDoc(F.fs.doc(F.db, "kapali", gun()), { ekipler: temizle(yeni.ekipler), kisiler: temizle(yeni.kisiler), sinir: temizleS(yeni.sinir), guncel: F.fs.serverTimestamp() })
     .then(() => bildir(mesaj)).catch(e => alert("Kaydedilemedi: " + e.message));
 }
 document.addEventListener("click", e => {
@@ -107,11 +114,20 @@ document.addEventListener("click", e => {
   if (b.dataset.tum !== undefined) { const v = b.dataset.tum === "1"; OG.forEach(([k]) => d[k] = v); yaz(yeni, `${ad}: ${v ? "tüm gün kapandı" : "açıldı"}`) }
   else { const k = b.dataset.og; d[k] = !d[k]; yaz(yeni, `${ad} ${OG.find(y => y[0] === k)[1]}: ${d[k] ? "kapandı" : "açıldı"}`) }
 });
-$("hepsiAc").onclick = () => { if ((Object.keys(durum.ekipler).length || Object.keys(durum.kisiler).length) && confirm("Bu gün bütün ekip ve kişiler açılsın mı?")) yaz({ ekipler: {}, kisiler: {} }, "Hepsi açıldı") };
+// Kişi sınırı (2026-12-05, Anıl): o gün ekipten en çok kaç kişi o öğünü alır; boş = sınır yok. Yalnız seçili gün.
+document.addEventListener("change", e => {
+  const i = e.target.closest("[data-sinir]"); if (!i) return;
+  const ekip = i.dataset.sinir, k = i.dataset.og, yeni = JSON.parse(JSON.stringify(durum)), d = yeni.sinir[ekip] = yeni.sinir[ekip] || {};
+  const t = i.value.trim(), n = Number(t), ogAd = OG.find(y => y[0] === k)[1];
+  if (t === "") { delete d[k]; yaz(yeni, `${ekip} ${ogAd}: sınır kalktı`) }
+  else if (Number.isInteger(n) && n >= 0) { d[k] = n; yaz(yeni, `${ekip} ${ogAd}: en çok ${n} kişi`) }
+  else { alert("Sınır 0 ya da daha büyük tam sayı olmalı."); ciz() }
+});
+$("hepsiAc").onclick = () => { if ((Object.keys(durum.ekipler).length || Object.keys(durum.kisiler).length) && confirm("Bu gün bütün ekip ve kişiler açılsın mı? (Kişi sınırları kalır.)")) yaz({ ekipler: {}, kisiler: {}, sinir: durum.sinir }, "Hepsi açıldı") };
 function gunDinle() {
   if (dinle) dinle();
-  durum = { ekipler: {}, kisiler: {} }; ciz();
-  dinle = F.fs.onSnapshot(F.fs.doc(F.db, "kapali", gun()), s => { const v = s.exists() ? s.data() : {}; durum = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {} }; ciz() },
+  durum = { ekipler: {}, kisiler: {}, sinir: {} }; ciz();
+  dinle = F.fs.onSnapshot(F.fs.doc(F.db, "kapali", gun()), s => { const v = s.exists() ? s.data() : {}; durum = { ekipler: v.ekipler || {}, kisiler: v.kisiler || {}, sinir: v.sinir || {} }; ciz() },
     e => { $("durum").innerHTML = `<span class="hata">Okunamadı: ${esc(e.message)}</span>` });
 }
 $("tarih").value = bugunIso();
